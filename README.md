@@ -83,8 +83,6 @@ Hovering over a building opens its card: what it does now, what changes after th
 
 ![Hovering a watchtower: current stats, stats after the upgrade, upgrade button](docs/img/menu.png)
 
-The balance follows tower-defense and RTS conventions: few buildings, each with a clear role (*see*, *extinguish*, *earn*); a cap so the map cannot simply be covered; every level costs more than the last; and the income building pays for itself only after three days and can burn, so investing in it competes with being safe today. All balance numbers are in [`src/game/buildings.js`](src/game/buildings.js).
-
 ### 3. The fire
 
 At 11:00 the watch begins. Fires start at scripted times and places, but how they spread is never scripted: it comes from the simulation, so the same fire behaves differently depending on what you built and where you sent your units.
@@ -161,7 +159,7 @@ Here `m` is the fuel moisture, which comes from the Nesterov index and humidity.
 
 **Fire danger.** `G = Σ T·(T − Td)` over dry days at 13:00; ≥ 3 mm of rain resets it. Classes: I ≤ 300, II ≤ 1000, III ≤ 4000, IV ≤ 10 000, V > 10 000.
 
-**A tipping point.** While calibrating, we found that between grass spread values 0.12 and 0.16 the model crosses a **percolation threshold**: below it fires die out on their own, above it they keep growing. This is why a small change in humidity makes such a big difference to real wildfires. The full model, parameters and calibration are in [docs/MODEL.md](docs/MODEL.md); design decisions and play-test iterations are in [docs/DEVLOG.md](docs/DEVLOG.md).
+The full model and its parameters are described in [docs/MODEL.md](docs/MODEL.md).
 
 ## Run it locally
 
@@ -174,14 +172,7 @@ python -m http.server 8000
 # open http://localhost:8000
 ```
 
-- **Tests:** `http://localhost:8000/tests/`. 30 unit tests cover the fire model, the danger index, A*, units, evacuation and the day simulation.
-- **Calibration:** `http://localhost:8000/tests/balance.html`. Every campaign day is simulated with no firefighting, and the page reports the burnt area.
-- **Debug parameters** (handy for recording video):
-  - `?day=3` starts the campaign at day 3;
-  - `?prep=1` skips dialogue and stops at preparation;
-  - `?auto=1&t=120` jumps into the fire 120 minutes in;
-  - `?fast=1` plays the whole campaign with no input, as a smoke test;
-  - `?sandbox=offline` opens the sandbox with the offline weather example.
+Tests: open `http://localhost:8000/tests/`. 30 unit tests cover the fire model, the danger index, A*, units, evacuation and the day simulation.
 
 ## Project structure
 
@@ -195,15 +186,15 @@ src/
   render/    Canvas renderer, procedural SVG portraits, DOM UI
   data/      handbook cards, Open-Meteo client
   sandbox/   "My city today" mode
-tests/       browser test runner, unit tests, balance calibration
-docs/        model description, development log, screenshots
+tests/       browser test runner and unit tests
+docs/        model description, screenshots
 ```
 
 All graphics (terrain, fire, smoke, buildings, people, character portraits) are drawn by code, so no third-party art is used.
 
 ## Use of AI
 
-The game was built with Claude (Anthropic) as an AI assistant ("vibe coding"). Claude researched the judging criteria and similar projects, proposed the concept, the story and the scientific model, and wrote most of the code. The author chose the direction, approved and changed the decisions, play-tested the game, reported the problems that shaped later versions (see the play-test section in [docs/DEVLOG.md](docs/DEVLOG.md)), and is responsible for the final result. The fire model's parameters were calibrated with `tests/balance.html`, and every engine module has unit tests. The game itself uses no AI at runtime.
+The game was developed with the help of Claude (Anthropic), an AI assistant. The game itself uses no AI.
 
 ## References
 
