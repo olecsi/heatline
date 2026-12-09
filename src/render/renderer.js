@@ -7,6 +7,7 @@ import { windVector, cellMoisture } from '../engine/fire.js';
 import { UNIT_TYPES } from '../engine/units.js';
 
 export const CELL = 10;
+const BASE_SCALE = 2;
 
 export class Renderer {
   constructor(canvas) {
@@ -14,9 +15,11 @@ export class Renderer {
     canvas.width = W * CELL;
     canvas.height = H * CELL;
     this.ctx = canvas.getContext('2d');
+    this.scale = 1;
+    // статичний шар малюємо вдвічі детальніше, щоб на великих екранах не було «мила»
     this.base = document.createElement('canvas');
-    this.base.width = W * CELL;
-    this.base.height = H * CELL;
+    this.base.width = W * CELL * BASE_SCALE;
+    this.base.height = H * CELL * BASE_SCALE;
     this.baseVersion = -1;
     this.baseGrid = null;
     this.particles = [];
@@ -25,6 +28,7 @@ export class Renderer {
 
   drawBase(g) {
     const ctx = this.base.getContext('2d');
+    ctx.setTransform(BASE_SCALE, 0, 0, BASE_SCALE, 0, 0);
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
         const i = y * W + x;
@@ -79,14 +83,32 @@ export class Renderer {
     this.baseGrid = g;
   }
 
+  // Роздільна здатність canvas = реальний розмір на екрані × devicePixelRatio,
+  // а малюємо в «логічних» координатах 960×640 через setTransform.
+  fitToScreen() {
+    const cssW = this.canvas.clientWidth || W * CELL;
+    const dpr = window.devicePixelRatio || 1;
+    const s = Math.max(1, Math.min(4, (cssW * dpr) / (W * CELL)));
+    const pw = Math.round(W * CELL * s);
+    const ph = Math.round(H * CELL * s);
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+    }
+    this.scale = pw / (W * CELL);
+  }
+
   // view: { map, sim, phase, overlay, towers, units, selected, preview, hover, campaign }
   draw(view, dt) {
     const { map } = view;
     const g = map.grid;
     this.time += dt;
     if (this.baseVersion !== g.version || this.baseGrid !== g) this.drawBase(g);
+    this.fitToScreen();
     const ctx = this.ctx;
-    ctx.drawImage(this.base, 0, 0);
+    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.base, 0, 0, W * CELL, H * CELL);
 
     // поле з боєприпасами
     const u = map.uxo;
@@ -221,14 +243,17 @@ export class Renderer {
     }
 
     // підписи місцевості
-    ctx.font = 'italic 11px system-ui, sans-serif';
+    ctx.font = 'italic 600 12px system-ui, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
     for (const l of map.labels) {
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillText(l.text, l.x * CELL + 1, l.y * CELL + 1);
-      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.strokeText(l.text, l.x * CELL, l.y * CELL);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.fillText(l.text, l.x * CELL, l.y * CELL);
     }
+    ctx.lineWidth = 1;
 
     // поселення: назва, люди, евакуація
     ctx.font = 'bold 11px system-ui, sans-serif';
