@@ -100,6 +100,7 @@ export class Sandbox {
     g.speed = 2;
     g.selected = null;
     this.renderSide();
+    g.renderHud();
     g.ui.toast('Клацни на карту, щоб підпалити траву, і подивися, як поводиться вогонь.', 'info', 8000);
   }
 

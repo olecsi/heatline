@@ -58,7 +58,7 @@ export class Game {
     this.lastSide = 0;
     this.params = new URLSearchParams(location.search);
     this.fast = this.params.has('fast');
-    this.skipStory = this.fast || this.params.has('auto');
+    this.skipStory = this.fast || this.params.has('auto') || this.params.has('prep');
     this.sandbox = new Sandbox(this);
     this.bindInput();
     this.last = performance.now();
