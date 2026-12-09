@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>HEATLINE — тести</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; background: #15171c; color: #e8e6e3; padding: 24px; }
+    .ok { color: #8bc34a; }
+    .fail { color: #ff7043; }
+    pre { white-space: pre-wrap; }
+    small { color: #888; }
+    #summary { display: none; }
+  </style>
+</head>
+<body>
+  <div id="root">Виконуємо тести…</div>
+  <script type="module">
+    import { report } from './runner.js';
+    import './engine.test.js';
+    report(document.getElementById('root'));
+  </script>
+</body>
+</html>
