@@ -9,6 +9,7 @@ import { generateMap } from '../src/map/mapgen.js';
 import { findEvacRoute } from '../src/engine/evacuation.js';
 import { heatVictims } from '../src/engine/heat.js';
 import { createSim, simTick } from '../src/engine/sim.js';
+import { createUnit, orderDig, orderMove } from '../src/engine/units.js';
 
 function grassGrid() {
   const g = createGrid();
@@ -211,6 +212,41 @@ describe('Карта та евакуація', () => {
     const a = heatVictims(m.settlements, 40, {});
     const b = heatVictims(m.settlements, 40, { cooling: true, warned: true });
     expect(b.total).toBeLessThan(a.total);
+  });
+  it('бригада поруч із вогнем зменшує згарище', () => {
+    const run = (withCrew) => {
+      const g = grassGrid();
+      const map = { grid: g, settlements: [], station: { x: 1, y: 1 }, safe: { x: 0, y: 0 } };
+      const units = withCrew ? [createUnit('crew', 41, 32), createUnit('crew', 39, 32), createUnit('crew', 40, 33)] : [];
+      const sim = createSim({ map, weather: { temp: 33, rh: 30, wind: 2, windDir: 270 }, G: 6000, units, ignitions: [{ tick: 1, x: 40, y: 32 }], sandbox: true, duration: 150 });
+      const rng = makeRng(11);
+      while (!sim.done) simTick(sim, rng);
+      return countState(g, S.BURNT) + countState(g, S.BURNING);
+    };
+    expect(run(true)).toBeLessThan(run(false));
+  });
+  it('бригада копає мінсмугу', () => {
+    const g = grassGrid();
+    const map = { grid: g, settlements: [], station: { x: 1, y: 1 }, safe: { x: 0, y: 0 } };
+    const crew = createUnit('crew', 10, 10);
+    const sim = createSim({ map, weather: { temp: 30, rh: 40, wind: 2, windDir: 270 }, G: 2000, units: [crew], sandbox: true, duration: 200 });
+    orderDig(sim, crew, lineCells4(12, 10, 12, 16));
+    const rng = makeRng(1);
+    while (!sim.done) simTick(sim, rng);
+    let dug = 0;
+    for (let y = 10; y <= 16; y++) if (g.terrain[idx(12, y)] === T.BREAK) dug++;
+    expect(dug).toBe(7);
+  });
+  it('гелікоптер долітає й гасить вогонь', () => {
+    const g = grassGrid();
+    const map = { grid: g, settlements: [], station: { x: 1, y: 1 }, safe: { x: 0, y: 0 } };
+    const heli = createUnit('heli', 1, 1);
+    const sim = createSim({ map, weather: { temp: 30, rh: 40, wind: 0, windDir: 0 }, G: 2000, units: [heli], ignitions: [{ tick: 1, x: 40, y: 30 }], sandbox: true, duration: 40 });
+    const rng = makeRng(2);
+    simTick(sim, rng);
+    orderMove(sim, heli, 40, 30);
+    while (!sim.done) simTick(sim, rng);
+    expect(sim.stats.extinguished).toBeGreaterThan(0);
   });
   it('симуляція дня запускається і завершується', () => {
     const m = generateMap(2027);

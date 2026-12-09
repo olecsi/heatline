@@ -6,8 +6,8 @@ import { extinguishArea } from './fire.js';
 import { isNearWater } from '../map/mapgen.js';
 
 export const UNIT_TYPES = {
-  crew: { name: 'Бригада', letter: 'Б', speed: 0.55, extR: 1, extP: 0.3, color: '#ff9800' },
-  truck: { name: 'Автоцистерна', letter: 'Ц', speed: 0.9, extR: 2, extP: 0.45, tank: 60, color: '#e53935' },
+  crew: { name: 'Бригада', letter: 'Б', speed: 0.8, extR: 1, extP: 0.3, color: '#ff9800' },
+  truck: { name: 'Автоцистерна', letter: 'Ц', speed: 1.2, extR: 2, extP: 0.45, tank: 60, color: '#e53935' },
   heli: { name: 'Гелікоптер', letter: 'Г', speed: 2.4, dropR: 2, reload: 18, color: '#2196f3' },
 };
 

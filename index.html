@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HEATLINE — п'ять днів спеки</title>
+  <meta name="description" content="Сюжетна стратегія про екстремальну спеку і лісові пожежі. GENIUS Olympiad 2027, категорія Coding.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="hud"></header>
+    <main id="stage">
+      <div id="canvas-wrap">
+        <canvas id="map" aria-label="Карта громади Сосновий Яр"></canvas>
+        <div id="toasts" aria-live="polite"></div>
+        <div id="dialogue" class="hidden"></div>
+      </div>
+      <div id="cellinfo"></div>
+    </main>
+    <aside id="side"></aside>
+    <div id="overlay" class="hidden"></div>
+  </div>
+  <noscript>Для гри потрібен JavaScript.</noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

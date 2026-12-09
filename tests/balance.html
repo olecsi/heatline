@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>HEATLINE — калібрування моделі</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; background: #15171c; color: #e8e6e3; padding: 24px; }
+    table { border-collapse: collapse; }
+    td, th { border: 1px solid #333; padding: 4px 10px; text-align: right; }
+    canvas { image-rendering: pixelated; width: 384px; border: 1px solid #333; margin: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Калібрування: скільки згорить без гасіння</h1>
+  <p>Кожен день кампанії проганяється без підрозділів (3 сіди). Цифри — згорілі клітинки (×0,25 га).</p>
+  <div id="out"></div>
+  <pre id="summary"></pre>
+  <script type="module">
+    import { generateMap } from '../src/map/mapgen.js';
+    import { createSim, simTick } from '../src/engine/sim.js';
+    import { makeRng } from '../src/core/rng.js';
+    import { S } from '../src/core/constants.js';
+    import { DAYS, PRE_G } from '../src/game/days.js';
+    import { dewPoint, nesterovDaily, dangerClass, fuelMoisture } from '../src/engine/danger.js';
+
+    const checkpoints = [30, 60, 120, 240, 480];
+    let G = PRE_G;
+    const rows = [];
+    const lines = [];
+    for (const day of DAYS) {
+      G += nesterovDaily(day.weather.temp, dewPoint(day.weather.temp, day.weather.rh));
+      const res = [];
+      let lastMap = null;
+      for (const seed of [1, 2, 3]) {
+        const map = generateMap(2027);
+        const sim = createSim({ map, weather: day.weather, G, ignitions: day.ignitions, windSchedule: day.windSchedule, sandbox: true });
+        const rng = makeRng(seed);
+        const at = {};
+        while (!sim.done) {
+          simTick(sim, rng);
+          if (checkpoints.includes(sim.tick)) {
+            let c = 0;
+            for (const s of map.grid.state) if (s !== S.UNBURNED) c++;
+            at[sim.tick] = c;
+          }
+        }
+        res.push(at);
+        lastMap = map;
+      }
+      const avg = checkpoints.map((t) => Math.round(res.reduce((a, r) => a + r[t], 0) / res.length));
+      rows.push(`<tr><td>День ${day.n}</td><td>${Math.round(G)}</td><td>${dangerClass(G).roman}</td><td>${fuelMoisture(G, day.weather.rh).toFixed(2)}</td>${avg.map((v) => `<td>${v}</td>`).join('')}</tr>`);
+      lines.push(`day${day.n} G=${Math.round(G)} cls=${dangerClass(G).roman} m=${fuelMoisture(G, day.weather.rh).toFixed(2)} ` + checkpoints.map((t, k) => `t${t}=${avg[k]}`).join(' '));
+      // мінікарта згорілого
+      const cv = document.createElement('canvas');
+      cv.width = 96; cv.height = 64;
+      const ctx = cv.getContext('2d');
+      const img = ctx.createImageData(96, 64);
+      const g = lastMap.grid;
+      for (let i = 0; i < g.state.length; i++) {
+        const st = g.state[i];
+        const c = st === S.UNBURNED ? [60, 90, 60] : st === S.BURNING ? [255, 120, 0] : [20, 20, 20];
+        img.data.set([...c, 255], i * 4);
+      }
+      ctx.putImageData(img, 0, 0);
+      document.getElementById('out').appendChild(cv);
+    }
+    document.getElementById('out').insertAdjacentHTML('afterbegin', `<table><tr><th>День</th><th>G</th><th>Клас</th><th>Вологість</th>${checkpoints.map((t) => `<th>${t} хв</th>`).join('')}</tr>${rows.join('')}</table>`);
+    document.getElementById('summary').textContent = lines.join('\n');
+    document.title = 'DONE';
+  </script>
+</body>
+</html>

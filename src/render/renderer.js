@@ -1,0 +1,341 @@
+// Малювання карти на Canvas 2D. Статичний шар (місцевість) кешується в окремому canvas
+// і перемальовується лише коли змінюється місцевість (grid.version).
+import { W, H, T, S, TERRAIN } from '../core/constants.js';
+import { hash2 } from '../core/rng.js';
+import { isVisible } from '../engine/sim.js';
+import { windVector, cellMoisture } from '../engine/fire.js';
+import { UNIT_TYPES } from '../engine/units.js';
+
+export const CELL = 10;
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    canvas.width = W * CELL;
+    canvas.height = H * CELL;
+    this.ctx = canvas.getContext('2d');
+    this.base = document.createElement('canvas');
+    this.base.width = W * CELL;
+    this.base.height = H * CELL;
+    this.baseVersion = -1;
+    this.baseGrid = null;
+    this.particles = [];
+    this.time = 0;
+  }
+
+  drawBase(g) {
+    const ctx = this.base.getContext('2d');
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const t = g.terrain[i];
+        const [r, gg, b] = TERRAIN[t].color;
+        const j = (hash2(x, y, 9) - 0.5) * 18;
+        // затінення схилів: світло з північного заходу
+        const e = g.elev[i];
+        const eNW = x > 0 && y > 0 ? g.elev[i - W - 1] : e;
+        const shade = t === T.WATER ? 0 : Math.max(-14, Math.min(14, (eNW - e) * -2.2));
+        const k = j + shade;
+        ctx.fillStyle = `rgb(${clampC(r + k)},${clampC(gg + k)},${clampC(b + k)})`;
+        ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+        const px = x * CELL;
+        const py = y * CELL;
+        if (t === T.PINE) {
+          ctx.fillStyle = 'rgba(18,48,26,0.75)';
+          ctx.beginPath();
+          ctx.arc(px + 3 + hash2(x, y, 1) * 4, py + 3 + hash2(x, y, 2) * 4, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (t === T.DECID) {
+          ctx.fillStyle = 'rgba(140,180,90,0.55)';
+          ctx.beginPath();
+          ctx.arc(px + 4 + hash2(x, y, 3) * 3, py + 4 + hash2(x, y, 4) * 3, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (t === T.FIELD) {
+          ctx.fillStyle = 'rgba(150,120,60,0.35)';
+          ctx.fillRect(px, py + (x % 2) * 4 + 2, CELL, 1);
+        } else if (t === T.WATER) {
+          if (hash2(x, y, 5) > 0.7) {
+            ctx.fillStyle = 'rgba(180,220,255,0.35)';
+            ctx.fillRect(px + 2, py + 4, 5, 1);
+          }
+        } else if (t === T.HOUSE) {
+          ctx.fillStyle = 'rgb(120,150,80)';
+          ctx.fillRect(px, py, CELL, CELL);
+          ctx.fillStyle = hash2(x, y, 6) > 0.5 ? '#b5523b' : '#8d6e63';
+          ctx.fillRect(px + 1, py + 1, CELL - 2, CELL - 2);
+          ctx.fillStyle = 'rgba(0,0,0,0.25)';
+          ctx.fillRect(px + 1, py + 5, CELL - 2, 4);
+        } else if (t === T.BREAK) {
+          ctx.fillStyle = 'rgba(90,64,40,0.5)';
+          for (let s = 0; s < CELL; s += 3) ctx.fillRect(px, py + s, CELL, 1);
+        } else if (t === T.STATION) {
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(px + 4, py + 2, 2, 6);
+          ctx.fillRect(px + 2, py + 4, 6, 2);
+        }
+      }
+    }
+    this.baseVersion = g.version;
+    this.baseGrid = g;
+  }
+
+  // view: { map, sim, phase, overlay, towers, units, selected, preview, hover, campaign }
+  draw(view, dt) {
+    const { map } = view;
+    const g = map.grid;
+    this.time += dt;
+    if (this.baseVersion !== g.version || this.baseGrid !== g) this.drawBase(g);
+    const ctx = this.ctx;
+    ctx.drawImage(this.base, 0, 0);
+
+    // поле з боєприпасами
+    const u = map.uxo;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(u.x0 * CELL, u.y0 * CELL, (u.x1 - u.x0 + 1) * CELL, (u.y1 - u.y0 + 1) * CELL);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(200,40,40,0.35)';
+    ctx.lineWidth = 1.5;
+    for (let k = -H * CELL; k < W * CELL; k += 12) {
+      ctx.beginPath();
+      ctx.moveTo(k, 0);
+      ctx.lineTo(k + H * CELL, H * CELL);
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(220,40,40,0.8)';
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(u.x0 * CELL, u.y0 * CELL, (u.x1 - u.x0 + 1) * CELL, (u.y1 - u.y0 + 1) * CELL);
+    ctx.setLineDash([]);
+
+    // ЛЕП
+    ctx.strokeStyle = 'rgba(40,40,40,0.7)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    map.powerLine.forEach(([x, y], k) => (k ? ctx.lineTo : ctx.moveTo).call(ctx, x * CELL + 5, y * CELL + 5));
+    ctx.stroke();
+    for (let k = 0; k < map.powerLine.length - 1; k++) {
+      const [x0, y0] = map.powerLine[k];
+      const [x1, y1] = map.powerLine[k + 1];
+      const n = Math.round(Math.hypot(x1 - x0, y1 - y0) / 5);
+      for (let s = 0; s <= n; s++) {
+        ctx.fillStyle = '#333';
+        ctx.fillRect((x0 + ((x1 - x0) * s) / n) * CELL + 3, (y0 + ((y1 - y0) * s) / n) * CELL + 3, 4, 4);
+      }
+    }
+
+    // карта ризику (прогноз)
+    if (view.overlay === 'risk' && view.riskMoisture != null) {
+      for (let i = 0; i < g.terrain.length; i++) {
+        const info = TERRAIN[g.terrain[i]];
+        if (!info.flammable || g.state[i] !== S.UNBURNED) continue;
+        const m = cellMoisture(g, i, view.riskMoisture);
+        const r = Math.min(1, (info.spread * g.fuelMod[i] * (1 - m) * (1 - m)) / 0.14);
+        if (r < 0.15) continue;
+        ctx.fillStyle = `rgba(${200 + 55 * r | 0},${200 - 170 * r | 0},0,${0.15 + 0.4 * r})`;
+        ctx.fillRect((i % W) * CELL, ((i / W) | 0) * CELL, CELL, CELL);
+      }
+    }
+
+    // згарища і вогонь
+    const sim = view.sim;
+    const burningVisible = [];
+    for (let i = 0; i < g.state.length; i++) {
+      const st = g.state[i];
+      if (st === S.UNBURNED) continue;
+      if (sim && !isVisible(sim, g.fireId[i])) continue;
+      const x = (i % W) * CELL;
+      const y = ((i / W) | 0) * CELL;
+      if (st === S.BURNT) {
+        ctx.fillStyle = g.terrain[i] === T.HOUSE ? 'rgba(25,20,20,0.9)' : 'rgba(35,30,28,0.78)';
+        ctx.fillRect(x, y, CELL, CELL);
+      } else {
+        burningVisible.push(i);
+      }
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    for (const i of burningVisible) {
+      const x = (i % W) * CELL;
+      const y = ((i / W) | 0) * CELL;
+      ctx.fillStyle = 'rgba(255,90,0,0.18)';
+      ctx.fillRect(x - 5, y - 5, CELL + 10, CELL + 10);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (const i of burningVisible) {
+      const x = (i % W) * CELL;
+      const y = ((i / W) | 0) * CELL;
+      const f = (Math.sin(this.time * 14 + i * 1.7) + 1) / 2;
+      ctx.fillStyle = `rgb(255,${(90 + f * 120) | 0},${(10 + f * 40) | 0})`;
+      ctx.fillRect(x, y, CELL, CELL);
+      ctx.fillStyle = `rgba(255,240,180,${0.3 + 0.4 * f})`;
+      ctx.fillRect(x + 3, y + 3, 4, 4);
+    }
+
+    // дим, що летить за вітром
+    const wind = sim ? sim.env.wind : view.wind ?? 0;
+    const [wx, wy] = windVector(sim ? sim.env.windDir : view.windDir ?? 0);
+    const spawn = Math.min(burningVisible.length, 25);
+    for (let k = 0; k < spawn; k++) {
+      if (this.particles.length > 500) break;
+      const i = burningVisible[(Math.random() * burningVisible.length) | 0];
+      this.particles.push({
+        x: (i % W) * CELL + 5,
+        y: ((i / W) | 0) * CELL + 5,
+        vx: wx * (8 + wind * 4) + (Math.random() - 0.5) * 10,
+        vy: wy * (8 + wind * 4) + (Math.random() - 0.5) * 10 - 4,
+        life: 1,
+        r: 3 + Math.random() * 3,
+      });
+    }
+    for (const p of this.particles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt * 0.35;
+      p.r += dt * 6;
+      ctx.fillStyle = `rgba(70,70,75,${Math.max(0, p.life) * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+
+    // вежі
+    for (const t of view.towers || []) {
+      if (view.phase === 'PREP' || view.phase === 'FORECAST') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(t.x * CELL + 5, t.y * CELL + 5, t.r * CELL, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = '#5d4037';
+      ctx.beginPath();
+      ctx.moveTo(t.x * CELL + 5, t.y * CELL - 6);
+      ctx.lineTo(t.x * CELL - 1, t.y * CELL + 10);
+      ctx.lineTo(t.x * CELL + 11, t.y * CELL + 10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffeb3b';
+      ctx.fillRect(t.x * CELL + 2, t.y * CELL - 4, 6, 4);
+    }
+
+    // підписи місцевості
+    ctx.font = 'italic 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (const l of map.labels) {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fillText(l.text, l.x * CELL + 1, l.y * CELL + 1);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fillText(l.text, l.x * CELL, l.y * CELL);
+    }
+
+    // поселення: назва, люди, евакуація
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    for (const s of map.settlements) {
+      const [cx, cy] = s.center;
+      let minY = cy;
+      for (const i of s.cells) minY = Math.min(minY, (i / W) | 0);
+      const lx = cx * CELL + 5;
+      const ly = minY * CELL - 6;
+      const label = s.name;
+      const w = ctx.measureText(label).width + 10;
+      ctx.fillStyle = 'rgba(20,20,25,0.75)';
+      ctx.fillRect(lx - w / 2, ly - 11, w, 15);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(label, lx, ly);
+      if (s.evacuating || s.evacDone || s.routeBlocked) {
+        const frac = s.residents > 0 ? 1 - s.remaining / s.residents : 1;
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(lx - w / 2, ly + 5, w, 4);
+        ctx.fillStyle = s.routeBlocked ? '#ff5252' : '#4fc3f7';
+        ctx.fillRect(lx - w / 2, ly + 5, w * frac, 4);
+      }
+    }
+
+    // пункт збору
+    const sp = map.safe;
+    ctx.fillStyle = '#4fc3f7';
+    ctx.beginPath();
+    ctx.arc(sp.x * CELL + 5, sp.y * CELL + 5, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // попередній перегляд інструментів
+    if (view.preview && view.preview.cells.length) {
+      ctx.fillStyle = view.preview.color;
+      for (const [x, y] of view.preview.cells) ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+    }
+
+    // підрозділи
+    for (const un of view.units || []) {
+      const def = UNIT_TYPES[un.type];
+      const ux = (un.type === 'heli' ? un.fx : un.x) * CELL + 5;
+      const uy = (un.type === 'heli' ? un.fy : un.y) * CELL + 5;
+      if (un.path && un.path.length && view.selected === un) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(ux, uy);
+        for (const [px, py] of un.path) ctx.lineTo(px * CELL + 5, py * CELL + 5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (un.digQueue && un.digQueue.length) {
+        ctx.fillStyle = 'rgba(140,100,60,0.55)';
+        for (const [dx, dy] of un.digQueue) ctx.fillRect(dx * CELL + 2, dy * CELL + 2, CELL - 4, CELL - 4);
+      }
+      if (un.type === 'heli' && un.mode === 'fly' && un.target) {
+        ctx.strokeStyle = '#4fc3f7';
+        ctx.beginPath();
+        ctx.arc(un.target[0] * CELL + 5, un.target[1] * CELL + 5, 22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (view.selected === un) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(ux, uy, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.arc(ux + 1, uy + 2, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.arc(ux, uy, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.fillText(def.letter, ux, uy + 3.5);
+      if (un.type === 'truck') {
+        ctx.fillStyle = '#000';
+        ctx.fillRect(ux - 8, uy + 10, 16, 3);
+        ctx.fillStyle = '#4fc3f7';
+        ctx.fillRect(ux - 8, uy + 10, 16 * (un.tank / def.tank), 3);
+      }
+      if (un.type === 'heli' && (un.mode === 'reload' || un.mode === 'return')) {
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(ux - 8, uy + 10, 16, 3);
+      }
+    }
+
+    // клітинка під курсором
+    if (view.hover) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.strokeRect(view.hover[0] * CELL + 0.5, view.hover[1] * CELL + 0.5, CELL - 1, CELL - 1);
+    }
+
+    // нічне затемнення в кінці дня
+    if (sim && sim.tick > sim.duration - 60) {
+      const a = ((sim.tick - (sim.duration - 60)) / 60) * 0.35;
+      ctx.fillStyle = `rgba(20,20,60,${a})`;
+      ctx.fillRect(0, 0, W * CELL, H * CELL);
+    }
+  }
+}
+
+function clampC(v) {
+  return v < 0 ? 0 : v > 255 ? 255 : v | 0;
+}
