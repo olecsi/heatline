@@ -1069,13 +1069,14 @@ export class Game {
       else if (this.tool.startsWith('b:')) { this.placeBuilding(this.tool.slice(2), x, y); this.updateGhost(); }
       return;
     }
-    if (this.phase === 'SANDBOX' && this.tool === 'ignite') {
+    if (this.phase !== 'FIRE' && this.phase !== 'SANDBOX') return;
+    // клік по підрозділу завжди вибирає його, навіть з інструментом «Підпалити»
+    const u = this.unitNear(x, y);
+    if (u) { this.selected = u; this.renderLive(); return; }
+    if (this.phase === 'SANDBOX' && this.tool === 'ignite' && !this.selected) {
       addIncident(this.sim, x, y, 'sandbox', 'Підпал');
       return;
     }
-    if (this.phase !== 'FIRE' && this.phase !== 'SANDBOX') return;
-    const u = this.unitNear(x, y);
-    if (u) { this.selected = u; this.renderLive(); return; }
     // затиснута ЛКМ з вибраною бригадою — малюємо мінсмугу; короткий клік — зняти вибір
     this.startLine([x, y]);
   }
@@ -1105,18 +1106,21 @@ export class Game {
     }
   }
 
+  // Підрозділ під курсором. Якщо там кілька (стоять купкою) — повторний клік перемикає на наступного.
   unitNear(x, y, type) {
     if (!this.sim) return null;
-    let best = null;
-    let bd = 2.3;
+    const near = [];
     for (const u of this.sim.units) {
       if (type && u.type !== type) continue;
       const ux = u.type === 'heli' ? u.fx : u.x;
       const uy = u.type === 'heli' ? u.fy : u.y;
       const d = Math.hypot(ux - x, uy - y);
-      if (d < bd) { bd = d; best = u; }
+      if (d < 2.3) near.push([d, u]);
     }
-    return best;
+    if (!near.length) return null;
+    near.sort((p, q) => p[0] - q[0] || p[1].id - q[1].id);
+    const k = near.findIndex(([, u]) => u === this.selected);
+    return near[k >= 0 ? (k + 1) % near.length : 0][1];
   }
 
   action(act, data) {

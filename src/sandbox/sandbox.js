@@ -5,7 +5,7 @@ import { generateMap } from '../map/mapgen.js';
 import { createSim, updateEnv } from '../engine/sim.js';
 import { countState } from '../engine/fire.js';
 import { dangerClass, fuelMoisture } from '../engine/danger.js';
-import { createUnit } from '../engine/units.js';
+import { createUnit, UNIT_TYPES } from '../engine/units.js';
 import { geocode, fetchDays, fallbackDays } from '../data/weather.js';
 import { esc } from '../render/ui.js';
 
@@ -113,7 +113,7 @@ export class Sandbox {
       <div class="row" id="speedrow"></div>
       <h3>Інструмент</h3>
       <div class="tools">${tb('ignite', '🔥 Підпалити')}${tb('select', '🖱 Підрозділи')}</div>
-      <p class="small muted">ЛКМ — вибрати підрозділ, ПКМ — їхати; затисни ЛКМ з бригадою — мінсмуга (Shift — кут).</p>
+      <p class="small muted">ЛКМ по підрозділу — вибрати (клік по порожньому — зняти вибір), ПКМ — їхати; затисни ЛКМ з бригадою — мінсмуга (Shift — кут). Підпалює ЛКМ, коли нічого не вибрано.</p>
       <h3>Погода (можна змінювати)</h3>
       <label class="small">Вітер: <b id="vw">${w.wind.toFixed(1)}</b> м/с</label>
       <input type="range" min="0" max="16" step="0.5" value="${w.wind}" data-in="wind">
@@ -151,7 +151,11 @@ export class Sandbox {
     const total = st.spreadBy.wind + st.spreadBy.slope + st.spreadBy.fuel + st.spreadBy.crown;
     const pct = (v) => (total ? Math.round((v / total) * 100) : 0);
     const cls = dangerClass(sim.G);
-    live.innerHTML = `<h3>Модель зараз</h3>
+    const units = sim.units.map((u) => {
+      const def = UNIT_TYPES[u.type];
+      return `<div class="card unit ${g.selected === u ? 'sel' : ''}" data-act="sel" data-id="${u.id}"><span class="dot" style="background:${def.color}">${def.letter}</span><div><b>${esc(u.name)}</b>${u.put ? `<br><small class="good">погасив ${u.put} кл.</small>` : ''}</div></div>`;
+    }).join('');
+    live.innerHTML = `<h3>Підрозділи</h3>${units}<h3>Модель зараз</h3>
       <div class="card"><div class="kv">
         <span>Клас небезпеки</span><b><span class="badge" style="background:${cls.color}">${cls.roman}</span></b>
         <span>Вологість палива</span><b>${(fuelMoisture(sim.G, sim.weather.rh) * 100).toFixed(0)}%</b>
