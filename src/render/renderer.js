@@ -85,6 +85,46 @@ export class Renderer {
     this.baseGrid = g;
   }
 
+  drawPeople(ctx, map, sim, dt) {
+    if (this.peopleMap !== map) {
+      let seed = 7;
+      const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      this.people = initPeople(map, rng);
+      this.peopleMap = map;
+    }
+    const g = map.grid;
+    for (const p of this.people) {
+      const s = map.settlements[p.k];
+      const res = s.residents || 1;
+      const left = sim ? s.remaining ?? res : res;
+      if (p.order >= left / res) continue; // ці вже евакуювалися
+      const panic = sim && s.minFireDist != null && s.minFireDist < 6;
+      const sp = p.speed * (panic ? 2.6 : 1);
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const d = Math.hypot(dx, dy);
+      let moving = false;
+      if (d > 0.5) {
+        const st = Math.min(d, sp * dt);
+        p.x += (dx / d) * st;
+        p.y += (dy / d) * st;
+        moving = true;
+        p.phase += dt * sp * 1.4;
+      } else if ((p.wait -= dt) <= 0) {
+        // нова ціль: випадкова клітинка поруч із домівками, але не у вогні
+        for (let a = 0; a < 4; a++) {
+          const c = p.walk[(Math.random() * p.walk.length) | 0];
+          if (g.state[c] === S.BURNING) continue;
+          p.tx = (c % W) * CELL + 2 + Math.random() * 6;
+          p.ty = ((c / W) | 0) * CELL + 2 + Math.random() * 6;
+          break;
+        }
+        p.wait = panic ? 0 : 1 + Math.random() * 4;
+      }
+      drawPerson(ctx, p, moving, panic, this.time);
+    }
+  }
+
   // Роздільна здатність canvas = реальний розмір на екрані × devicePixelRatio,
   // а малюємо в «логічних» координатах 960×640 через setTransform.
   fitToScreen() {
@@ -285,6 +325,9 @@ export class Renderer {
       }
     }
 
+    // мешканці
+    this.drawPeople(ctx, map, sim, dt);
+
     // підписи місцевості
     ctx.font = 'italic 600 12px system-ui, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
@@ -483,6 +526,58 @@ export class Renderer {
   }
 }
 
+function drawPerson(ctx, p, moving, panic, time) {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(PERSON_SCALE, PERSON_SCALE);
+  const x = 0;
+  const y = 0;
+  const sw = moving ? Math.sin(p.phase) * 1.6 : 0;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 4.2, 2.4, 0.9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // ноги
+  ctx.strokeStyle = '#37474f';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(x - 0.6, y + 1); ctx.lineTo(x - 0.6 + sw * 0.6, y + 4);
+  ctx.moveTo(x + 0.6, y + 1); ctx.lineTo(x + 0.6 - sw * 0.6, y + 4);
+  ctx.stroke();
+  // тулуб і руки
+  ctx.fillStyle = p.shirt;
+  ctx.fillRect(x - 1.5, y - 2.2, 3, 3.6);
+  ctx.strokeStyle = p.skin;
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  if (panic) {
+    // руки вгору
+    ctx.moveTo(x - 1.5, y - 1.8); ctx.lineTo(x - 2.6, y - 4 + Math.sin(time * 20) * 0.5);
+    ctx.moveTo(x + 1.5, y - 1.8); ctx.lineTo(x + 2.6, y - 4 - Math.sin(time * 20) * 0.5);
+  } else {
+    ctx.moveTo(x - 1.5, y - 1.8); ctx.lineTo(x - 2.1 - sw * 0.4, y + 0.6);
+    ctx.moveTo(x + 1.5, y - 1.8); ctx.lineTo(x + 2.1 + sw * 0.4, y + 0.6);
+  }
+  ctx.stroke();
+  ctx.lineWidth = 1;
+  // голова
+  ctx.fillStyle = p.skin;
+  ctx.beginPath();
+  ctx.arc(x, y - 3.6, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = p.hair;
+  ctx.beginPath();
+  ctx.arc(x, y - 4, 1.5, Math.PI, 0);
+  ctx.fill();
+  if (panic) {
+    ctx.fillStyle = '#ff5252';
+    ctx.font = 'bold 6px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('!', x, y - 6.5);
+  }
+  ctx.restore();
+}
+
 // Іконки будівель (процедурно, без картинок)
 function drawBuilding(ctx, kind, cx, cy, b, time) {
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -543,6 +638,52 @@ function drawBuilding(ctx, kind, cx, cy, b, time) {
       ctx.fill();
     }
   }
+}
+
+const SHIRTS = ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#8e24aa', '#fb8c00', '#00acc1', '#f06292', '#eceff1'];
+const SKINS = ['#f1c7a5', '#e0ac8a', '#d79b74', '#f3cfb3'];
+const HAIRS = ['#3e2723', '#5d4037', '#212121', '#a1887f', '#ffcc80'];
+const PERSON_SCALE = 1.7;
+const WALKABLE = new Set([T.GRASS, T.ROAD, T.FIELD, T.BREAK, T.STATION]);
+
+function initPeople(map, rng) {
+  const g = map.grid;
+  const people = [];
+  map.settlements.forEach((s, k) => {
+    const walk = [];
+    const seen = new Set();
+    for (const i of s.cells) {
+      const hx = i % W;
+      const hy = (i / W) | 0;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const x = hx + dx;
+        const y = hy + dy;
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const j = y * W + x;
+        if (seen.has(j) || !WALKABLE.has(g.terrain[j])) continue;
+        seen.add(j);
+        walk.push(j);
+      }
+    }
+    const n = Math.max(3, Math.min(14, Math.round(s.residents / 13)));
+    const old = s.id === 'elderly' || /літніх/.test(s.name);
+    for (let m = 0; m < n && walk.length; m++) {
+      const c = walk[(rng() * walk.length) | 0];
+      const x = (c % W) * CELL + 2 + rng() * 6;
+      const y = ((c / W) | 0) * CELL + 2 + rng() * 6;
+      people.push({
+        k, walk, x, y, tx: x, ty: y,
+        shirt: SHIRTS[(rng() * SHIRTS.length) | 0],
+        skin: SKINS[(rng() * SKINS.length) | 0],
+        hair: old ? '#e0e0e0' : HAIRS[(rng() * HAIRS.length) | 0],
+        speed: (old ? 4 : 7) + rng() * 4,
+        wait: rng() * 3,
+        phase: rng() * 6,
+        order: m / n,
+      });
+    }
+  });
+  return people;
 }
 
 function clampC(v) {

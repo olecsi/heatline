@@ -68,7 +68,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
   box-shadow: 0 10px 40px rgba(0,0,0,.6); animation: rise .25s ease-out;
 }
 @keyframes rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
-.portrait { flex: 0 0 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #111; }
+.portrait { flex: 0 0 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #111; border: 3px solid; overflow: hidden; box-shadow: 0 3px 12px rgba(0,0,0,.5); animation: pop .3s ease-out; }
+.portrait svg { display: block; }
+@keyframes pop { from { transform: scale(.8); } to { transform: none; } }
 .dlg-body { flex: 1; }
 .dlg-name { font-weight: 700; }
 .dlg-role { color: var(--muted); font-size: 12px; margin-left: 6px; font-weight: 400; }

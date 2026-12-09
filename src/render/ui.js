@@ -1,5 +1,6 @@
 // DOM-інтерфейс: діалоги, сповіщення, оверлеї.
 import { CHARACTERS } from '../story/characters.js';
+import { avatarSVG } from './avatars.js';
 
 export const $ = (sel) => document.querySelector(sel);
 
@@ -27,7 +28,8 @@ export class UI {
   portrait(who) {
     const c = CHARACTERS[who] || CHARACTERS.narrator;
     if (!c.initials) return '';
-    return `<div class="portrait" style="background:${c.color}">${esc(c.initials)}</div>`;
+    const svg = avatarSVG(who, 72);
+    return `<div class="portrait" style="border-color:${c.color}">${svg || esc(c.initials)}</div>`;
   }
 
   header(who) {
