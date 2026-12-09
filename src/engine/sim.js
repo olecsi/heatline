@@ -56,6 +56,7 @@ export function createSim(opts) {
     sandbox,
     stats: newFireStats(),
     events: [],
+    fx: [], // візуальні ефекти для рендера (струмені, скиди води)
     burning: [],
     owner: houseOwnerMap(map),
     done: false,
@@ -70,7 +71,16 @@ export function updateEnv(sim) {
   const wind = w.wind + gust;
   const [wx, wy] = windVector(w.windDir);
   sim.moisture = w.moistureOverride ?? fuelMoisture(sim.G, w.rh);
-  sim.env = { wind, windDir: w.windDir, wx, wy, moisture: sim.moisture };
+  sim.env = { wind, windDir: w.windDir, wx, wy, moisture: sim.moisture, fireMul: (id) => fireMul(sim, id) };
+}
+
+// Рання реакція: пожежу, яку помітили з вежі одразу, місцеві добровольці
+// стримують ще до приїзду бригад — перші хвилини вона поширюється повільніше.
+export const EARLY_SLOW = 0.6;
+function fireMul(sim, id) {
+  if (id < 0) return 1;
+  const inc = sim.incidents[id];
+  return inc && inc.slowUntil > sim.tick ? EARLY_SLOW : 1;
 }
 
 // Підпал у точці (або найближчій займистій клітинці поруч)
@@ -118,7 +128,13 @@ function runDetection(sim) {
     const x = i % W;
     const y = (i / W) | 0;
     for (const t of sim.towers) {
-      if ((t.x - x) ** 2 + (t.y - y) ** 2 <= t.r * t.r) { detect(sim, inc, 'помітили з пожежної вежі'); break; }
+      if ((t.x - x) ** 2 + (t.y - y) ** 2 <= t.r * t.r) {
+        const slow = t.slow || 0;
+        detect(sim, inc, slow ? `вежа помітила дим одразу — ${slow} хв вогонь стримують добровольці` : 'помітили з пожежної вежі');
+        inc.slowUntil = sim.tick + slow;
+        inc.byTower = true;
+        break;
+      }
     }
     if (inc.detected) continue;
     for (const u of sim.units) {

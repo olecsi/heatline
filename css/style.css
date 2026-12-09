@@ -98,7 +98,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; margin: 6px 0; }
 .card.unit { display: flex; gap: 8px; align-items: center; cursor: pointer; padding: 7px 10px; }
 .card.unit.sel { border-color: var(--accent2); }
-.dot { width: 14px; height: 14px; border-radius: 50%; flex: 0 0 14px; }
+.dot { width: 20px; height: 20px; border-radius: 50%; flex: 0 0 20px; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; }
+small.good, .good { color: var(--good); }
+small.stat { color: var(--accent2); }
+.controls { line-height: 1.6; color: var(--muted); }
+.controls b { color: var(--text); }
+
+/* ---------- Меню будівлі ---------- */
+#bmenu {
+  position: absolute; z-index: 5; width: 270px;
+  background: rgba(20,22,28,.97); border: 1px solid var(--accent2); border-radius: 10px;
+  padding: 10px 12px; font-size: 13px; box-shadow: 0 8px 30px rgba(0,0,0,.6);
+  display: flex; flex-direction: column; gap: 6px;
+}
+#bmenu::after { content: ''; position: absolute; left: calc(50% - 6px); bottom: -7px; width: 12px; height: 12px; background: inherit; border-right: 1px solid var(--accent2); border-bottom: 1px solid var(--accent2); transform: rotate(45deg); }
+.bm-title { font-weight: 700; font-size: 14px; }
+.bm-desc { color: var(--muted); font-size: 12px; }
+.bm-stats { margin: 0; padding-left: 18px; }
+.bm-next { border-top: 1px dashed var(--line); padding-top: 6px; }
+.bm-next b { color: var(--good); }
+.bm-warn { color: var(--bad); font-weight: 600; }
+#bmenu .btn { width: 100%; text-align: center; }
+#bmenu.below::after { display: none; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .bar { height: 6px; background: #0d0f13; border-radius: 3px; overflow: hidden; margin-top: 4px; }

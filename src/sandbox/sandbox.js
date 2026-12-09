@@ -112,7 +112,8 @@ export class Sandbox {
       <p class="small muted">${esc(this.place?.name || '')} · ${this.day?.date || ''}</p>
       <div class="row" id="speedrow"></div>
       <h3>Інструмент</h3>
-      <div class="tools">${tb('ignite', '🔥 Підпалити')}${tb('select', '🖱 Підрозділи: вибір і рух')}${tb('dig', '⛏ Копати мінсмугу')}</div>
+      <div class="tools">${tb('ignite', '🔥 Підпалити')}${tb('select', '🖱 Підрозділи')}</div>
+      <p class="small muted">ЛКМ — вибрати підрозділ, ПКМ — їхати; затисни ЛКМ з бригадою — мінсмуга (Shift — кут).</p>
       <h3>Погода (можна змінювати)</h3>
       <label class="small">Вітер: <b id="vw">${w.wind.toFixed(1)}</b> м/с</label>
       <input type="range" min="0" max="16" step="0.5" value="${w.wind}" data-in="wind">

@@ -6,8 +6,9 @@ import { makeRng } from '../core/rng.js';
 import { generateMap } from '../map/mapgen.js';
 import { createSim, simTick, finishDay, pendingIgnitions, addIncident, updateEnv } from '../engine/sim.js';
 import { dewPoint, nesterovDaily, dangerClass, fuelMoisture } from '../engine/danger.js';
-import { countState } from '../engine/fire.js';
+import { countState, waterBlast } from '../engine/fire.js';
 import { createUnit, orderMove, orderDig, UNIT_TYPES } from '../engine/units.js';
+import { BUILDINGS, BUILD_ORDER, UNIT_SHOP, UNIT_UPGRADES, PAY, levelOf, towersForSim } from './buildings.js';
 import { orderEvacuation } from '../engine/evacuation.js';
 import { heatVictims } from '../engine/heat.js';
 import { Renderer, CELL } from '../render/renderer.js';
@@ -20,13 +21,14 @@ import { Sandbox } from '../sandbox/sandbox.js';
 
 const TPS = 3; // тіків (ігрових хвилин) за секунду при швидкості ×1
 
-const COST = { break: 1, clear: 6, tower: 25, warn: 10, cooling: 20, crew: 15 };
-const TOWER_R = 16;
+const COST = { break: 1, clear: 6, warn: 10, cooling: 20 };
+const MAX_LINE = 120; // найдовша мінсмуга за один наказ, клітинок
 
 const MODE_TEXT = {
   idle: 'чекає наказу',
   move: 'рухається',
   dig: 'копає мінсмугу',
+  engage: 'гасить вогонь',
   refill: 'набирає воду',
   fly: 'летить до вогню',
   return: 'летить по воду',
@@ -98,9 +100,25 @@ export class Game {
       if (this.sim.done) break;
     }
     this.drainEvents();
+    if (this.phase === 'FIRE') this.checkBuildings();
     if (this.sim.done) {
       if (this.phase === 'FIRE') this.endDay();
       else if (this.phase === 'EPILOGUE_SIM') this.showEnding();
+    }
+  }
+
+  // сонячна станція ламається, якщо поруч горить
+  checkBuildings() {
+    const g = this.map.grid;
+    for (const b of this.campaign.buildings) {
+      if (b.kind !== 'solar' || b.damaged) continue;
+      for (let dy = -1; dy <= 1 && !b.damaged; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (inb(b.x + dx, b.y + dy) && g.state[idx(b.x + dx, b.y + dy)] === S.BURNING) {
+          b.damaged = true;
+          this.ui.toast('☀ Вогонь пошкодив сонячну станцію! Без ремонту доходу не буде.', 'fire', 5000);
+          break;
+        }
+      }
     }
   }
 
@@ -116,7 +134,10 @@ export class Game {
       phase: this.phase,
       overlay: this.overlay,
       riskMoisture: this.campaign && this.cfg ? fuelMoisture(this.campaign.G, this.cfg.weather.rh) : null,
-      towers: this.campaign ? this.campaign.towers : this.sim?.towers || [],
+      buildings: this.campaign ? this.campaign.buildings : [],
+      ghost: this.ghost,
+      hoverB: this.hoverB,
+      line: this.line,
       units: this.sim && this.phase !== 'EPILOGUE_SIM' ? this.sim.units : [],
       selected: this.selected,
       preview: this.preview,
@@ -173,12 +194,17 @@ export class Game {
       <h2>Цикл дня</h2>
       <ol>
         <li><b>Прогноз.</b> Подивись погоду, індекс Нестерова і карту ризику: червоне горить найлегше.</li>
-        <li><b>Підготовка.</b> Витрать бюджет: мінсмуги (тягни мишею), прибирання сухостою, пожежні вежі, оповіщення, пункт охолодження.</li>
-        <li><b>Пожежа.</b> Клацни на підрозділ, потім на карту — він поїде туди й гаситиме все поруч. Бригада вміє копати мінсмугу (інструмент «Копати», тягни лінію). Гелікоптер скидає воду, куди клацнеш. Евакуацію оголошуй кнопкою на панелі.</li>
-        <li><b>Вечір.</b> Звіт, розмови з мешканцями, нові картки довідника.</li>
+        <li><b>Підготовка.</b> Мінсмуги (тягни мишею, <b>Shift</b> — закріпити кут), прибирання сухостою, будівлі, нова техніка й прокачка.</li>
+        <li><b>Пожежа.</b> Підрозділи без наказу самі гасять вогонь поруч. Ти вирішуєш, куди їх послати, де копати смугу, кого евакуювати.</li>
+        <li><b>Вечір.</b> Звіт, оплата за роботу варти, розмови з мешканцями.</li>
       </ol>
-      <h2>Клавіші</h2>
-      <p><b>Пробіл</b> — пауза · <b>1/2/3</b> — швидкість ×1/×2/×4 · <b>D</b> — копати · <b>Esc</b> — скасувати вибір.</p>
+      <h2>Керування</h2>
+      <p><b>ЛКМ</b> по підрозділу — вибрати · <b>ПКМ</b> по карті — їхати туди (гелікоптер — скинути воду) · <b>затиснути ЛКМ</b> з вибраною бригадою — намалювати мінсмугу, <b>Shift</b> під час малювання — кут · короткий клік у порожнє місце — зняти вибір.</p>
+      <p><b>Пробіл</b> — пауза · <b>1/2/3</b> — швидкість ×1/×2/×4 · <b>Esc</b> — скасувати.</p>
+      <h2>Будівлі</h2>
+      <p>🗼 <b>Вежа огляду</b> — бачить дим одразу, перші хвилини вогонь стримують добровольці. 💧 <b>Водонапірна башта</b> — раз на день гасить усе в радіусі. ☀ <b>Сонячна станція</b> — гроші щоранку, але боїться вогню. Наведи мишку на будівлю — побачиш характеристики й кнопку прокачки.</p>
+      <h2>Гроші</h2>
+      <p>Щоранку громада дає бюджет (більше, якщо тобі довіряють). Ввечері платять за роботу: за кожну погашену клітинку, за кожну пожежу, зупинену малою, і бонус, якщо ніхто не постраждав.</p>
       <h2>Важливо</h2>
       <p>Вогонь швидко біжить за вітром, повільно — проти. Дороги, вода й мінсмуги зупиняють низову пожежу, але за вітру від 9 м/с іскри перелітають. На поле з нерозірваними боєприпасами наземні бригади не заходять.</p>
       <div class="actions"><button class="btn primary" data-act="back">Зрозуміло</button></div></div>`);
@@ -203,19 +229,23 @@ export class Game {
     this.map = generateMap(2027);
     this.campaign = {
       day: 0,
-      budget: 80,
+      budget: 60,
       trust: 60,
       flags: new Set(),
       warned: false,
       cooling: false,
-      towers: [],
+      buildings: [], // { id, kind, x, y, level, charge, damaged }
+      fleet: [], // типи підрозділів, що є в громади
+      up: { crewTrain: 0, pumps: 0, bucket: 0 },
       G: PRE_G,
       history: [],
       cards: new Set(['nesterov']),
       freeBreak: 0,
-      extraToday: false,
+      nextB: 1,
     };
     const startDay = clamp(Number(this.params.get('day')) || 1, 1, 5);
+    // для debug-старту з дня N: техніка попередніх днів уже є
+    for (let d = 1; d < startDay; d++) this.campaign.fleet.push(...DAYS[d - 1].newUnits);
     this.goDay(startDay);
   }
 
@@ -228,6 +258,7 @@ export class Game {
       c.flags.add(fx.flag);
       if (fx.flag === 'warned') c.warned = true;
       if (fx.flag === 'cooling') c.cooling = true;
+      if (fx.flag === 'extraCrew') c.fleet.push('crew');
     }
     const parts = [];
     if (fx.budget) parts.push(`${fx.budget > 0 ? '+' : ''}${fx.budget} бюджету`);
@@ -270,12 +301,15 @@ export class Game {
     c.day = n;
     c.G += nesterovDaily(cfg.weather.temp, dewPoint(cfg.weather.temp, cfg.weather.rh));
     if (n > 1) {
-      const inc = 25 + Math.round(c.trust / 10);
-      c.budget += inc;
-      this.ui.toast(`Ранковий бюджет від громади: +${inc}`, 'good');
+      const base = PAY.morningBase + Math.round(c.trust / 10);
+      let solar = 0;
+      for (const b of c.buildings) if (b.kind === 'solar' && !b.damaged) solar += levelOf(b).income;
+      c.budget += base + solar;
+      this.ui.toast(`Ранковий бюджет: +${base} від громади${solar ? `, +${solar} від сонячних станцій` : ''}`, 'good', 5000);
     }
+    for (const b of c.buildings) if (b.kind === 'water') b.charge = 1;
+    for (const t of cfg.newUnits) c.fleet.push(t);
     c.freeBreak = c.flags.has('stepanHelps') ? 20 : 0;
-    c.extraToday = false;
     this.sim = null;
     this.selected = null;
     this.overlay = null;
@@ -326,54 +360,154 @@ export class Game {
   enterPrep() {
     this.phase = 'PREP';
     this.overlay = null;
-    this.tool = 'break';
+    this.tool = 'none';
     this.renderPrep();
     if (this.fast || this.params.has('auto')) this.enterFire();
   }
 
   unitListForDay() {
-    const c = this.campaign;
-    const types = [...this.cfg.units];
-    if (c.flags.has('extraCrew')) types.push('crew');
-    if (c.extraToday) types.push('crew');
-    return types;
+    return [...this.campaign.fleet];
   }
 
   renderPrep() {
     const c = this.campaign;
     const tb = (id, label, cost, desc) =>
       `<button class="btn ${this.tool === id ? 'active' : ''}" data-act="tool" data-tool="${id}">${label} <small>· ${cost}</small><br><small>${desc}</small></button>`;
-    const types = this.unitListForDay();
-    const unitsText = types.map((t) => UNIT_TYPES[t].name).join(', ');
+    const builds = BUILD_ORDER.map((k) => {
+      const d = BUILDINGS[k];
+      const have = c.buildings.filter((b) => b.kind === k).length;
+      const full = have >= d.max;
+      return `<button class="btn ${this.tool === 'b:' + k ? 'active' : ''}" data-act="tool" data-tool="b:${k}" ${full ? 'disabled' : ''}>
+        ${d.icon} ${d.name} <small>· ${d.cost} · ${have}/${d.max}</small><br><small>${esc(d.desc)}</small><br><small class="stat">${d.stats(d.levels[0]).join(' · ')}</small></button>`;
+    }).join('');
+    const count = (t) => c.fleet.filter((x) => x === t).length;
+    const shop = Object.entries(UNIT_SHOP).map(([t, d]) => {
+      const n = count(t);
+      const locked = t === 'truck' && n === 0 && c.day < 3;
+      if (locked) return '';
+      return `<button class="btn" data-act="buyUnit" data-t="${t}" ${n >= d.max ? 'disabled' : ''}>${d.label} · ${d.cost} <small>(${n}/${d.max})</small></button>`;
+    }).join('');
+    const ups = Object.entries(UNIT_UPGRADES).map(([k, d]) => {
+      if (count(d.unit) === 0) return '';
+      const l = c.up[k];
+      if (l >= d.cost.length) return `<div class="card small">✔ ${d.icon} ${d.name}: максимум</div>`;
+      return `<button class="btn" data-act="upUnit" data-k="${k}">${d.icon} ${d.name} → рів. ${l + 2} · ${d.cost[l]}<br><small>${esc(d.text[l])}</small></button>`;
+    }).join('');
+    const fleetText = Object.keys(UNIT_TYPES).map((t) => count(t) && `${UNIT_TYPES[t].name} ×${count(t)}`).filter(Boolean).join(', ');
     this.side.innerHTML = `<h2>Підготовка</h2>
       <div class="card"><div class="kv"><span>Бюджет</span><b>${c.budget}</b>${c.freeBreak > 0 ? `<span>Трактор Степана</span><b>${c.freeBreak} кл. безкоштовно</b>` : ''}</div></div>
-      <h3>Інструменти на карті</h3>
+      <p class="small muted">Наведи мишку на будівлю на карті, щоб побачити її характеристики і прокачати. Права кнопка скасовує інструмент.</p>
+      <h3>На карті</h3>
       <div class="tools">
-        ${tb('break', '⛏ Мінсмуга', `${COST.break} за клітинку`, 'Тягни мишею лінію. Вогонь по голій землі не йде.')}
+        ${tb('break', '⛏ Мінсмуга', `${COST.break} за клітинку`, 'Тягни мишею. Shift — закріпити кут і вести смугу далі.')}
         ${tb('clear', '🪓 Прибрати сухостій', COST.clear, 'Зона 5×5: ліс і трава горять удвічі гірше.')}
-        ${tb('tower', '🗼 Пожежна вежа', COST.tower, `Дим у радіусі ${TOWER_R} кл. помічають одразу.`)}
       </div>
+      <h3>Будівлі</h3>
+      <div class="tools">${builds}</div>
+      <h3>Техніка · ${fleetText}</h3>
+      <div class="tools">${shop}${ups}</div>
       <h3>Рішення для громади</h3>
       <div class="tools">
         ${c.warned ? '<div class="card small">✔ Система оповіщення працює</div>' : `<button class="btn" data-act="buy" data-what="warn">📢 Система оповіщення · ${COST.warn}<br><small>Швидша евакуація, люди знають про спеку.</small></button>`}
         ${c.cooling ? '<div class="card small">✔ Пункт охолодження відкрито</div>' : `<button class="btn" data-act="buy" data-what="cooling">❄ Пункт охолодження · ${COST.cooling}<br><small>Захищає літніх людей від теплового удару.</small></button>`}
-        ${c.extraToday ? '<div class="card small">✔ Додаткова бригада на сьогодні</div>' : `<button class="btn" data-act="buy" data-what="crew">👷 Найняти бригаду на день · ${COST.crew}</button>`}
       </div>
-      <p class="small muted" style="margin-top:10px">Сьогодні у строю: ${unitsText}.</p>
       <p class="hint">${esc(this.cfg.hint)}</p>
       <div class="tools" style="margin-top:12px"><button class="btn primary" data-act="startFire">Почати день · 11:00 ▸</button></div>`;
   }
 
+  spend(cost) {
+    const c = this.campaign;
+    if (c.budget < cost) { this.ui.toast(`Не вистачає бюджету: треба ${cost}, є ${c.budget}`, 'warn'); return false; }
+    c.budget -= cost;
+    this.renderHud();
+    return true;
+  }
+
   buy(what) {
     const c = this.campaign;
-    const cost = COST[what];
-    if (c.budget < cost) return this.ui.toast('Не вистачає бюджету', 'warn');
-    c.budget -= cost;
+    if (!this.spend(COST[what])) return;
     if (what === 'warn') c.warned = true;
     if (what === 'cooling') c.cooling = true;
-    if (what === 'crew') c.extraToday = true;
     this.renderPrep();
-    this.renderHud();
+  }
+
+  buyUnit(t) {
+    const c = this.campaign;
+    if (c.fleet.filter((x) => x === t).length >= UNIT_SHOP[t].max) return;
+    if (!this.spend(UNIT_SHOP[t].cost)) return;
+    c.fleet.push(t);
+    this.ui.toast(`${UNIT_TYPES[t].name}: у строю з сьогоднішнього дня`, 'good');
+    this.renderPrep();
+  }
+
+  upUnit(k) {
+    const c = this.campaign;
+    const d = UNIT_UPGRADES[k];
+    const l = c.up[k];
+    if (l >= d.cost.length || !this.spend(d.cost[l])) return;
+    c.up[k]++;
+    this.ui.toast(`${d.name}: рівень ${l + 2}`, 'good');
+    this.renderPrep();
+  }
+
+  // Чи можна поставити будівлю kind у клітинку (x, y); повертає текст причини або ''
+  placeProblem(kind, x, y) {
+    const c = this.campaign;
+    const g = this.map.grid;
+    const d = BUILDINGS[kind];
+    const i = idx(x, y);
+    const t = g.terrain[i];
+    if (c.buildings.filter((b) => b.kind === kind).length >= d.max) return `Ліміт: ${d.max}`;
+    if (t === T.WATER || t === T.HOUSE || t === T.STATION) return 'Тут не можна будувати';
+    if (g.uxo[i]) return 'Поле з боєприпасами';
+    if (g.state[i] === S.BURNT && kind === 'solar') return 'На згарищі не будують';
+    if (c.buildings.some((b) => Math.max(Math.abs(b.x - x), Math.abs(b.y - y)) < 3)) return 'Занадто близько до іншої будівлі';
+    if (c.budget < d.cost) return `Не вистачає бюджету (${d.cost})`;
+    return '';
+  }
+
+  placeBuilding(kind, x, y) {
+    const c = this.campaign;
+    const why = this.placeProblem(kind, x, y);
+    if (why) return this.ui.toast(why, 'warn');
+    this.spend(BUILDINGS[kind].cost);
+    c.buildings.push({ id: c.nextB++, kind, x, y, level: 1, charge: 1, damaged: false });
+    this.ui.toast(`${BUILDINGS[kind].icon} ${BUILDINGS[kind].name} збудовано`, 'good');
+    if (c.buildings.filter((b) => b.kind === kind).length >= BUILDINGS[kind].max) this.tool = 'none';
+    this.renderPrep();
+  }
+
+  upgradeBuilding(b) {
+    const d = BUILDINGS[b.kind];
+    if (b.level > d.up.length) return;
+    if (!this.spend(d.up[b.level - 1])) return;
+    b.level++;
+    this.ui.toast(`${d.icon} ${d.name}: рівень ${b.level}`, 'good');
+    if (this.sim) this.sim.towers = towersForSim(this.campaign.buildings);
+    this.refreshSide();
+  }
+
+  repairBuilding(b) {
+    if (!b.damaged || !this.spend(BUILDINGS[b.kind].repair)) return;
+    b.damaged = false;
+    this.ui.toast('Станцію відремонтовано', 'good');
+    this.refreshSide();
+  }
+
+  fireWaterTower(b) {
+    if (!this.sim || this.phase !== 'FIRE' || b.charge <= 0) return;
+    const r = levelOf(b).r;
+    const n = waterBlast(this.map.grid, b.x, b.y, r, this.sim.stats);
+    b.charge = 0;
+    this.sim.fx.push({ kind: 'splash', x: b.x, y: b.y, r });
+    this.sim.stats.towerPut = (this.sim.stats.towerPut || 0) + n;
+    this.ui.toast(n ? `💧 Залп башти: погашено ${n} кл. вогню` : '💧 Залп башти: вогню не було, але земля змочена', n ? 'good' : 'info');
+  }
+
+  refreshSide() {
+    if (this.phase === 'PREP') this.renderPrep();
+    else this.renderLive();
+    this.showBMenu(this.hoverB, true);
   }
 
   prepApply(kind, cells) {
@@ -402,12 +536,6 @@ export class Game {
         if (TERRAIN[g.terrain[i]].flammable && g.fuelMod[i] > 0.5) { g.fuelMod[i] = 0.5; n++; }
       }
       if (n) { c.budget -= COST.clear; g.version++; } else this.ui.toast('Тут уже прибрано', 'info');
-    } else if (kind === 'tower') {
-      if (c.budget < COST.tower) return this.ui.toast('Не вистачає бюджету', 'warn');
-      const [x, y] = cells[0];
-      if (g.terrain[idx(x, y)] === T.WATER || g.uxo[idx(x, y)]) return this.ui.toast('Тут вежу не поставити', 'warn');
-      c.budget -= COST.tower;
-      c.towers.push({ x, y, r: TOWER_R });
     }
     this.renderPrep();
     this.renderHud();
@@ -418,10 +546,12 @@ export class Game {
     const cfg = this.cfg;
     const st = this.map.station;
     const types = this.unitListForDay();
-    let crewN = 0;
+    const num = {};
     const units = types.map((t, k) => {
-      const name = t === 'crew' ? (++crewN <= 2 ? `Бригада ${crewN}` : 'Добровольці') : UNIT_TYPES[t].name;
-      return createUnit(t, st.x + (k % 2), st.y, name);
+      num[t] = (num[t] || 0) + 1;
+      const many = types.filter((x) => x === t).length > 1;
+      const name = UNIT_TYPES[t].name + (many ? ` ${num[t]}` : '');
+      return createUnit(t, st.x + (k % 3) - 1, st.y + ((k / 3) | 0), name, c.up);
     });
     const ignitions = cfg.ignitions.filter((e) => !e.skipIf || !c.flags.has(e.skipIf));
     this.burntBefore = countState(this.map.grid, S.BURNT);
@@ -432,7 +562,7 @@ export class Game {
       ignitions,
       windSchedule: cfg.windSchedule,
       units,
-      towers: c.towers,
+      towers: towersForSim(c.buildings),
       warned: c.warned,
     });
     this.rng = makeRng(1000 + c.day);
@@ -441,6 +571,7 @@ export class Game {
     this.speed = 1;
     this.tool = 'select';
     this.selected = null;
+    this.line = null;
     this.acc = 0;
     this.renderFireSide();
     this.ui.toast('11:00. Варта почалася. Стеж за димом!', 'info');
@@ -452,13 +583,11 @@ export class Game {
   }
 
   renderFireSide() {
-    const tb = (id, label) => `<button class="btn ${this.tool === id ? 'active' : ''}" data-act="tool" data-tool="${id}">${label}</button>`;
     this.side.innerHTML = `<h2>Пожежна варта</h2>
       <div class="row" id="speedrow"></div>
-      <h3>Інструмент</h3>
-      <div class="tools">
-        ${tb('select', '🖱 Вибір і рух <small>(клацни підрозділ, потім ціль)</small>')}
-        ${tb('dig', '⛏ Копати мінсмугу <small>(бригада, тягни лінію)</small>')}
+      <div class="card small controls">
+        <b>ЛКМ</b> по підрозділу — вибрати · <b>ПКМ</b> — їхати / скинути воду<br>
+        <b>Затисни ЛКМ</b> з бригадою — мінсмуга, <b>Shift</b> — кут · клік у порожнє — зняти вибір
       </div>
       <div id="live"></div>`;
     this.renderLive();
@@ -478,9 +607,11 @@ export class Game {
     const units = sim.units.map((u) => {
       const def = UNIT_TYPES[u.type];
       let extra = '';
-      if (u.type === 'truck') extra = ` · вода ${Math.round((u.tank / def.tank) * 100)}%`;
+      if (u.type === 'truck') extra = ` · вода ${Math.round((u.tank / u.stat.tank) * 100)}%`;
       if (u.type === 'crew' && u.digQueue.length) extra = ` · ще ${u.digQueue.length} кл.`;
-      return `<div class="card unit ${this.selected === u ? 'sel' : ''}" data-act="sel" data-id="${u.id}"><span class="dot" style="background:${def.color}"></span><div><b>${esc(u.name)}</b><br><small class="muted">${MODE_TEXT[u.mode] || u.mode}${extra}</small></div></div>`;
+      if (u.type === 'heli' && u.mode === 'reload') extra = ` · ${u.timer} хв`;
+      const work = [u.put ? `погасив ${u.put}` : '', u.dug ? `викопав ${u.dug}` : ''].filter(Boolean).join(', ');
+      return `<div class="card unit ${this.selected === u ? 'sel' : ''}" data-act="sel" data-id="${u.id}"><span class="dot" style="background:${def.color}">${def.letter}</span><div><b>${esc(u.name)}</b><br><small class="muted">${MODE_TEXT[u.mode] || u.mode}${extra}</small>${work ? `<br><small class="good">${work} кл.</small>` : ''}</div></div>`;
     }).join('');
     const sets = this.map.settlements.map((s) => {
       const left = Math.round(s.remaining);
@@ -496,7 +627,9 @@ export class Game {
     const burntHa = ((countState(this.map.grid, S.BURNT) + sim.burning.length - this.burntBefore) * CELL_HA).toFixed(1);
     const fires = sim.incidents.filter((i) => i.detected && !i.silent).length;
     const canEnd = sim.burning.length === 0 && pendingIgnitions(sim) === 0 && sim.tick > 30;
-    live.innerHTML = `<h3>Підрозділи</h3>${units}
+    const wt = (this.campaign?.buildings || []).filter((b) => b.kind === 'water').map((b, k) =>
+      `<button class="btn ${b.charge ? '' : ''}" data-act="blast" data-id="${b.id}" ${b.charge ? '' : 'disabled'}>💧 Залп башти ${k + 1} ${b.charge ? '' : '(використано)'}</button>`).join('');
+    live.innerHTML = `<h3>Підрозділи</h3>${units}${wt ? `<h3>Водонапірні башти</h3><div class="tools">${wt}</div>` : ''}
       <h3>Населені пункти</h3>${sets}
       <h3>Обстановка</h3>
       <div class="card"><div class="kv"><span>Виявлено пожеж</span><b>${fires}</b><span>Зараз горить</span><b>${(sim.burning.length * CELL_HA).toFixed(1)} га</b><span>Згоріло сьогодні</span><b>${burntHa} га</b></div></div>
@@ -508,6 +641,18 @@ export class Game {
     this.phase = 'EVENING';
     const sim = this.sim;
     const c = this.campaign;
+    // скільки пожеж зупинили малими: рахуємо площу кожної до того, як решта догорить уночі
+    const area = new Map();
+    const alive = new Set();
+    const g = this.map.grid;
+    for (let i = 0; i < g.state.length; i++) {
+      const id = g.fireId[i];
+      if (id < 0) continue;
+      area.set(id, (area.get(id) || 0) + 1);
+      if (g.state[i] === S.BURNING) alive.add(id);
+    }
+    const contained = sim.incidents.filter((inc) => inc.detected && !inc.silent && !alive.has(inc.id) && (area.get(inc.id) || 0) < PAY.containedCells).length;
+    const unitPut = sim.units.reduce((a, u) => a + u.put, 0) + (sim.stats.towerPut || 0);
     finishDay(sim);
     const burnt = countState(this.map.grid, S.BURNT) - this.burntBefore;
     const heat = heatVictims(this.map.settlements, this.cfg.weather.temp, { cooling: c.cooling, warned: c.warned });
@@ -517,7 +662,7 @@ export class Game {
       heat: heat.total,
       cooling: c.cooling,
       warned: c.warned,
-      towers: c.towers.length,
+      towers: c.buildings.filter((b) => b.kind === 'tower').length,
     });
     // довіра громади реагує на результати дня
     let dTrust = 0;
@@ -530,6 +675,15 @@ export class Game {
     c.trust = clamp(c.trust + dTrust, 0, 100);
     report.trustDelta = dTrust;
     report.trustNotes = notes;
+    // оплата за роботу: погашене, зупинені пожежі, відсутність втрат
+    const pay = [
+      ['Погашено клітинок вогню', unitPut, Math.round(unitPut * PAY.perExtinguished)],
+      ['Пожеж зупинено малими', contained, contained * PAY.perContained],
+      ['Без втрат серед людей і будинків', report.injured === 0 && report.housesLost === 0 ? '✔' : '—', report.injured === 0 && report.housesLost === 0 ? PAY.noLosses : 0],
+    ];
+    report.pay = pay;
+    report.payTotal = pay.reduce((a, p) => a + p[2], 0);
+    c.budget += report.payTotal;
     c.history.push(report);
     this.sim = null;
     this.selected = null;
@@ -559,9 +713,12 @@ export class Game {
       ['Догоріло вночі', `${r.overnightHa} га`],
       ['Довіра громади', `${r.trustDelta >= 0 ? '+' : ''}${r.trustDelta}`],
     ];
+    const pay = r.pay.map(([k, v, m]) => `<tr><td>${k} <small class="muted">(${v})</small></td><td>+${m}</td></tr>`).join('');
     await this.ui.sheet(`<div class="sheet"><h1>Звіт за день ${r.day}</h1>
       <table class="stats">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>
       ${r.trustNotes.length ? `<p class="small muted">Довіра: ${r.trustNotes.map(esc).join('; ')}</p>` : ''}
+      <h2>Оплата за роботу варти: +${r.payTotal}</h2>
+      <table class="stats">${pay}</table>
       <h2>Чому так сталося</h2>
       <ul class="why">${r.why.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
       ${r.advice ? `<p class="hint">💡 ${esc(r.advice)}</p>` : ''}
@@ -605,7 +762,7 @@ export class Game {
       G: c.G,
       ignitions: d5.ignitions.filter((e) => !e.skipIf || !c.flags.has(e.skipIf)),
       units: [],
-      towers: c.towers,
+      towers: towersForSim(c.buildings),
       warned: c.warned,
       sandbox: true,
       duration: 360,
@@ -711,7 +868,28 @@ export class Game {
     this.hud.addEventListener('pointerdown', onAct);
     this.side.addEventListener('input', (e) => this.sandbox.onInput(e));
 
-    this.canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); this.selected = null; });
+    // меню будівлі (з'являється над будівлею при наведенні)
+    this.bmenu = document.createElement('div');
+    this.bmenu.id = 'bmenu';
+    this.bmenu.className = 'hidden';
+    $('#canvas-wrap').appendChild(this.bmenu);
+    this.bmenu.addEventListener('pointerenter', () => clearTimeout(this.bmenuHide));
+    this.bmenu.addEventListener('pointerleave', () => this.scheduleHideBMenu());
+    this.bmenu.addEventListener('pointerdown', (e) => {
+      const btn = e.target.closest('[data-bact]');
+      if (!btn || btn.disabled) return;
+      const bld = this.campaign?.buildings.find((x) => x.id === Number(btn.dataset.id));
+      if (!bld) return;
+      if (btn.dataset.bact === 'up') this.upgradeBuilding(bld);
+      if (btn.dataset.bact === 'repair') this.repairBuilding(bld);
+      if (btn.dataset.bact === 'blast') { this.fireWaterTower(bld); this.showBMenu(bld, true); }
+    });
+
+    this.canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const cell = this.cellAt(e);
+      if (cell) this.mapRight(cell);
+    });
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       const cell = this.cellAt(e);
@@ -720,27 +898,151 @@ export class Game {
     this.canvas.addEventListener('pointermove', (e) => {
       const cell = this.cellAt(e);
       this.hover = cell;
-      if (cell && this.drag) {
-        this.preview = { cells: lineCells4(this.drag[0], this.drag[1], cell[0], cell[1]).slice(0, 60), color: this.phase === 'PREP' ? 'rgba(120,80,40,0.75)' : 'rgba(255,200,120,0.5)' };
+      if (cell && this.line) {
+        this.line.cur = cell;
+        this.updateLinePreview();
       }
+      this.updateGhost();
+      this.updateHoverBuilding(cell);
       this.updateCellInfo(cell);
     });
-    window.addEventListener('pointerup', () => this.mapUp());
-    this.canvas.addEventListener('pointerleave', () => { this.hover = null; });
+    window.addEventListener('pointerup', (e) => { if (e.button === 0) this.mapUp(); });
+    this.canvas.addEventListener('pointerleave', () => { this.hover = null; this.ghost = null; this.scheduleHideBMenu(); });
 
     window.addEventListener('keydown', (e) => {
       if (!this.ui.dlg.classList.contains('hidden')) return;
       if (e.target.tagName === 'INPUT') return;
       const running = this.phase === 'FIRE' || this.phase === 'SANDBOX';
+      if (e.key === 'Shift' && this.line) { this.anchorLine(); return; }
       if (e.key === ' ' && running) { e.preventDefault(); this.paused = !this.paused; this.renderHud(); }
       if (running && ['1', '2', '3'].includes(e.key)) { this.speed = [1, 2, 4][Number(e.key) - 1]; this.paused = false; }
-      if (e.key === 'Escape') { this.selected = null; this.drag = null; this.preview = null; if (running) this.setTool('select'); }
-      if ((e.key === 'd' || e.key === 'D' || e.key === 'в' || e.key === 'В') && running) this.setTool('dig');
+      if (e.key === 'Escape') {
+        this.selected = null; this.line = null; this.preview = null;
+        if (this.phase === 'PREP') this.setTool('none');
+      }
     });
   }
 
+  // ---- мінсмуга-ламана: тягнеш ЛКМ, Shift фіксує кут (як стіни в RTS)
+  startLine(cell) {
+    this.line = { anchors: [cell], cur: cell, moved: false };
+    this.updateLinePreview();
+  }
+
+  anchorLine() {
+    const l = this.line;
+    const last = l.anchors[l.anchors.length - 1];
+    if (l.cur[0] === last[0] && l.cur[1] === last[1]) return;
+    l.anchors.push(l.cur);
+    l.moved = true;
+  }
+
+  lineCells() {
+    const l = this.line;
+    const pts = [...l.anchors, l.cur];
+    const out = [];
+    const seen = new Set();
+    for (let k = 0; k < pts.length - 1; k++) {
+      for (const c of lineCells4(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1])) {
+        const key = c[0] * 1000 + c[1];
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(c);
+      }
+    }
+    if (out.length === 0) out.push(l.anchors[0]);
+    return out.slice(0, MAX_LINE);
+  }
+
+  updateLinePreview() {
+    const l = this.line;
+    const s0 = l.anchors[0];
+    if (l.cur[0] !== s0[0] || l.cur[1] !== s0[1]) l.moved = true;
+    const cells = this.lineCells();
+    let cost = '';
+    if (this.phase === 'PREP') {
+      const g = this.map.grid;
+      const n = cells.filter(([x, y]) => { const i = idx(x, y); return TERRAIN[g.terrain[i]].flammable && g.terrain[i] !== T.HOUSE && g.state[i] === S.UNBURNED && !g.uxo[i]; }).length;
+      const pay = Math.max(0, n - this.campaign.freeBreak) * COST.break;
+      cost = `${n} кл. · ${pay}`;
+    } else cost = `${cells.length} кл.`;
+    this.preview = { cells, color: this.phase === 'PREP' ? 'rgba(120,80,40,0.75)' : 'rgba(255,200,120,0.55)', anchors: [...l.anchors], label: cost };
+  }
+
+  // ---- привид будівлі під курсором з радіусом
+  updateGhost() {
+    this.ghost = null;
+    if (this.phase !== 'PREP' || !this.hover || !this.tool.startsWith('b:')) return;
+    const kind = this.tool.slice(2);
+    const d = BUILDINGS[kind];
+    const [x, y] = this.hover;
+    const why = this.placeProblem(kind, x, y);
+    this.ghost = { kind, x, y, r: d.radius(d.levels[0]), ok: !why, why };
+  }
+
+  buildingAt(cell) {
+    if (!cell || !this.campaign) return null;
+    return this.campaign.buildings.find((b) => Math.abs(b.x - cell[0]) <= 1 && Math.abs(b.y - cell[1]) <= 1) || null;
+  }
+
+  updateHoverBuilding(cell) {
+    if (this.line || (this.tool && this.tool.startsWith('b:'))) return;
+    const b = this.buildingAt(cell);
+    if (b) { clearTimeout(this.bmenuHide); this.showBMenu(b); }
+    else this.scheduleHideBMenu();
+  }
+
+  scheduleHideBMenu() {
+    clearTimeout(this.bmenuHide);
+    this.bmenuHide = setTimeout(() => { this.hoverB = null; this.bmenu.classList.add('hidden'); }, 300);
+  }
+
+  showBMenu(b, force) {
+    if (!b) return;
+    if (this.hoverB === b && !force && !this.bmenu.classList.contains('hidden')) return;
+    this.hoverB = b;
+    const d = BUILDINGS[b.kind];
+    const cur = levelOf(b);
+    const maxed = b.level > d.up.length;
+    const next = maxed ? null : d.levels[b.level];
+    let html = `<div class="bm-title">${d.icon} ${d.name} <span class="muted">· рівень ${b.level}/${d.levels.length}</span></div>
+      <div class="bm-desc">${esc(d.desc)}</div>
+      <ul class="bm-stats">${d.stats(cur).map((t) => `<li>${t}</li>`).join('')}</ul>`;
+    if (b.kind === 'solar' && b.damaged) {
+      html += `<div class="bm-warn">⚠ Пошкоджено вогнем — дохід не надходить</div>
+        <button class="btn" data-bact="repair" data-id="${b.id}">🔧 Ремонт · ${d.repair}</button>`;
+    }
+    if (b.kind === 'water') {
+      html += this.phase === 'FIRE'
+        ? `<button class="btn primary" data-bact="blast" data-id="${b.id}" ${b.charge ? '' : 'disabled'}>💧 Залп! ${b.charge ? '(1 заряд)' : '(вже використано сьогодні)'}</button>`
+        : `<div class="small muted">Заряд: ${b.charge ? '1 — готовий' : 'використано'}. Залп — під час пожежі.</div>`;
+    }
+    if (!maxed) {
+      const cost = d.up[b.level - 1];
+      const after = d.stats(next).map((t, k) => (t !== d.stats(cur)[k] ? `<b>${t}</b>` : t));
+      html += `<div class="bm-next">Після прокачки (рівень ${b.level + 1}):<ul class="bm-stats">${after.map((t) => `<li>${t}</li>`).join('')}</ul></div>
+        <button class="btn" data-bact="up" data-id="${b.id}" ${this.campaign.budget < cost ? 'disabled' : ''}>⬆ Прокачати · ${cost}</button>`;
+    } else html += '<div class="small muted">Максимальний рівень</div>';
+    this.bmenu.innerHTML = html;
+    this.bmenu.classList.remove('hidden');
+    // позиція: над будівлею, у межах карти
+    const wrap = this.canvas.getBoundingClientRect();
+    const px = ((b.x + 0.5) / W) * wrap.width;
+    const py = (b.y / H) * wrap.height;
+    const mw = this.bmenu.offsetWidth;
+    const mh = this.bmenu.offsetHeight;
+    let left = clamp(px - mw / 2, 4, wrap.width - mw - 4);
+    let top = py - mh - 14;
+    const below = top < 4;
+    if (below) top = py + 24; // не влазить зверху — показуємо під будівлею
+    this.bmenu.classList.toggle('below', below);
+    this.bmenu.style.left = `${left}px`;
+    this.bmenu.style.top = `${top}px`;
+  }
+
   setTool(t) {
-    this.tool = t;
+    this.tool = this.phase === 'PREP' && this.tool === t ? 'none' : t;
+    this.updateGhost();
     if (this.phase === 'PREP') this.renderPrep();
     else if (this.phase === 'FIRE') this.renderFireSide();
     else if (this.phase === 'SANDBOX') this.sandbox.renderSide();
@@ -762,8 +1064,9 @@ export class Game {
 
   mapDown([x, y]) {
     if (this.phase === 'PREP') {
-      if (this.tool === 'break') { this.drag = [x, y]; this.preview = { cells: [[x, y]], color: 'rgba(120,80,40,0.75)' }; }
-      else this.prepApply(this.tool, [[x, y]]);
+      if (this.tool === 'break') this.startLine([x, y]);
+      else if (this.tool === 'clear') this.prepApply('clear', [[x, y]]);
+      else if (this.tool.startsWith('b:')) { this.placeBuilding(this.tool.slice(2), x, y); this.updateGhost(); }
       return;
     }
     if (this.phase === 'SANDBOX' && this.tool === 'ignite') {
@@ -771,32 +1074,34 @@ export class Game {
       return;
     }
     if (this.phase !== 'FIRE' && this.phase !== 'SANDBOX') return;
-    if (this.tool === 'dig') {
-      if (!this.selected || this.selected.type !== 'crew') {
-        const u = this.unitNear(x, y, 'crew');
-        if (u) { this.selected = u; return; }
-        this.ui.toast('Спершу обери бригаду (клацни на «Б»)', 'warn');
-        return;
-      }
-      this.drag = [x, y];
-      return;
-    }
     const u = this.unitNear(x, y);
     if (u) { this.selected = u; this.renderLive(); return; }
-    if (this.selected) {
-      const ok = orderMove(this.sim, this.selected, x, y);
-      if (!ok) this.ui.toast(this.selected.type === 'heli' ? 'Гелікоптер зайнятий' : 'Туди не проїхати', 'warn');
-    }
+    // затиснута ЛКМ з вибраною бригадою — малюємо мінсмугу; короткий клік — зняти вибір
+    this.startLine([x, y]);
   }
 
   mapUp() {
-    if (!this.drag) return;
-    const cells = this.preview ? this.preview.cells : [this.drag];
-    this.drag = null;
+    const l = this.line;
+    if (!l) return;
+    this.line = null;
+    const cells = this.preview ? this.preview.cells : [l.anchors[0]];
     this.preview = null;
-    if (this.phase === 'PREP') this.prepApply('break', cells);
-    else if ((this.phase === 'FIRE' || this.phase === 'SANDBOX') && this.selected) {
-      if (!orderDig(this.sim, this.selected, cells.slice(0, 40))) this.ui.toast('Тут нічого копати', 'warn');
+    if (this.phase === 'PREP') { this.prepApply('break', cells); return; }
+    if (this.phase !== 'FIRE' && this.phase !== 'SANDBOX') return;
+    if (!l.moved) { this.selected = null; this.renderLive(); return; }
+    const sel = this.selected;
+    if (!sel) return this.ui.toast('Щоб копати мінсмугу, спершу клацни на бригаду «Б»', 'warn');
+    if (sel.type !== 'crew') return this.ui.toast('Мінсмугу копають лише бригади', 'warn');
+    if (!orderDig(this.sim, sel, cells)) this.ui.toast('Тут нічого копати', 'warn');
+  }
+
+  mapRight([x, y]) {
+    if (this.line) { this.line = null; this.preview = null; return; }
+    if (this.phase === 'PREP') { this.setTool('none'); this.ghost = null; return; }
+    if ((this.phase === 'FIRE' || this.phase === 'SANDBOX') && this.selected) {
+      const ok = orderMove(this.sim, this.selected, x, y);
+      if (!ok) this.ui.toast(this.selected.type === 'heli' ? 'Гелікоптер зайнятий' : 'Туди не проїхати', 'warn');
+      else this.sim.fx.push({ kind: 'order', x, y });
     }
   }
 
@@ -842,6 +1147,13 @@ export class Game {
       case 'toPrep': this.enterPrep(); break;
       case 'tool': this.setTool(data.tool); break;
       case 'buy': this.buy(data.what); break;
+      case 'buyUnit': this.buyUnit(data.t); break;
+      case 'upUnit': this.upUnit(data.k); break;
+      case 'blast': {
+        const b = this.campaign?.buildings.find((x) => x.id === Number(data.id));
+        if (b) this.fireWaterTower(b);
+        break;
+      }
       case 'startFire': this.enterFire(); break;
       case 'pause': this.paused = !this.paused; this.renderHud(); break;
       case 'speed': this.speed = Number(data.v); this.paused = false; break;

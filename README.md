@@ -12,7 +12,7 @@ GENIUS Olympiad 2027 · Coding category · theme: *Extreme Heat & Wildfires*.
 Six weeks without rain. The local forester is in hospital, and the player takes over the fire watch of a small Ukrainian community for five increasingly hot days (+32 °C → +41 °C). Every day follows the full disaster cycle:
 
 1. **Forecast:** read the weather, the Nesterov fire-danger index and a fire-risk map.
-2. **Prevention:** spend a limited budget on firebreaks, clearing dead fuel, watchtowers, an alert system and a cooling centre for elderly people.
+2. **Prevention:** spend a limited budget on firebreaks, clearing dead fuel, three kinds of buildings (watchtower, water tower, solar station) with upgrades, new crews and trucks, an alert system and a cooling centre for elderly people.
 3. **Response:** fires start (stubble burning, a cigarette, a power line, dry lightning, an unattended campfire). The player commands crews, a water tanker and a helicopter, digs firebreaks and orders evacuations.
 4. **Consequences:** the evening report explains *why* the fire behaved as it did. The player talks to residents and makes choices that change the budget, the community's trust and later days. Each evening also unlocks new handbook cards with real safety advice.
 
@@ -33,7 +33,7 @@ python -m http.server 8000
 Tests: open `http://localhost:8000/tests/`. 30 unit tests cover the fire model, the danger index, pathfinding, units, evacuation and the day simulation.
 Model calibration: `http://localhost:8000/tests/balance.html` simulates every campaign day with no firefighting and reports the burnt area.
 
-Controls: click a unit, then click the map to send it. `D` selects the dig tool (drag a line). `Space` pauses, `1/2/3` set the speed, `Esc` cancels.
+Controls: left-click a unit to select it, right-click the map to send it (the helicopter drops water there). Hold the left button with a crew selected to draw a firebreak; press `Shift` while drawing to fix a corner. A short click on empty ground clears the selection. Hover a building to see its stats and upgrade it. `Space` pauses, `1/2/3` set the speed, `Esc` cancels.
 
 ## How it works
 

@@ -5,6 +5,7 @@ import { hash2 } from '../core/rng.js';
 import { isVisible } from '../engine/sim.js';
 import { windVector, cellMoisture } from '../engine/fire.js';
 import { UNIT_TYPES } from '../engine/units.js';
+import { BUILDINGS } from '../game/buildings.js';
 
 export const CELL = 10;
 const BASE_SCALE = 2;
@@ -23,6 +24,7 @@ export class Renderer {
     this.baseVersion = -1;
     this.baseGrid = null;
     this.particles = [];
+    this.fx = [];
     this.time = 0;
   }
 
@@ -221,25 +223,66 @@ export class Renderer {
     }
     this.particles = this.particles.filter((p) => p.life > 0);
 
-    // вежі
-    for (const t of view.towers || []) {
-      if (view.phase === 'PREP' || view.phase === 'FORECAST') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-        ctx.setLineDash([4, 4]);
+    // будівлі громади
+    const prepLike = view.phase === 'PREP' || view.phase === 'FORECAST';
+    for (const b of view.buildings || []) {
+      const lv = BUILDINGS[b.kind].levels[b.level - 1];
+      const r = BUILDINGS[b.kind].radius(lv);
+      const cx = b.x * CELL + 5;
+      const cy = b.y * CELL + 5;
+      const hovered = view.hoverB === b;
+      if (b.kind !== 'solar' && (prepLike || hovered || (b.kind === 'tower' && view.phase === 'FIRE') || (b.kind === 'water' && b.charge && view.phase === 'FIRE'))) {
+        const col = b.kind === 'tower' ? '255,235,59' : '79,195,247';
+        ctx.fillStyle = `rgba(${col},${hovered ? 0.12 : 0.05})`;
+        ctx.strokeStyle = `rgba(${col},${hovered ? 0.9 : prepLike ? 0.5 : 0.25})`;
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = hovered ? 2 : 1;
         ctx.beginPath();
-        ctx.arc(t.x * CELL + 5, t.y * CELL + 5, t.r * CELL, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r * CELL, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.lineWidth = 1;
       }
-      ctx.fillStyle = '#5d4037';
+      drawBuilding(ctx, b.kind, cx, cy, b, this.time);
+      // рівень
+      ctx.font = 'bold 9px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(cx + 5, cy + 4, 10, 10);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(String(b.level), cx + 10, cy + 12);
+    }
+
+    // привид будівлі під курсором
+    if (view.ghost) {
+      const gh = view.ghost;
+      const cx = gh.x * CELL + 5;
+      const cy = gh.y * CELL + 5;
+      const col = gh.ok ? '102,187,106' : '239,83,80';
+      ctx.fillStyle = `rgba(${col},0.13)`;
+      ctx.strokeStyle = `rgba(${col},0.9)`;
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(t.x * CELL + 5, t.y * CELL - 6);
-      ctx.lineTo(t.x * CELL - 1, t.y * CELL + 10);
-      ctx.lineTo(t.x * CELL + 11, t.y * CELL + 10);
-      ctx.closePath();
+      ctx.arc(cx, cy, Math.max(1.5, gh.r) * CELL, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffeb3b';
-      ctx.fillRect(t.x * CELL + 2, t.y * CELL - 4, 6, 4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.7;
+      drawBuilding(ctx, gh.kind, cx, cy, { charge: 1 }, this.time);
+      ctx.globalAlpha = 1;
+      if (gh.why) {
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+        ctx.strokeText(gh.why, cx, cy - 16);
+        ctx.fillStyle = '#ff8a80';
+        ctx.fillText(gh.why, cx, cy - 16);
+        ctx.lineWidth = 1;
+      }
     }
 
     // підписи місцевості
@@ -287,9 +330,71 @@ export class Renderer {
 
     // попередній перегляд інструментів
     if (view.preview && view.preview.cells.length) {
-      ctx.fillStyle = view.preview.color;
-      for (const [x, y] of view.preview.cells) ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+      const pv = view.preview;
+      ctx.fillStyle = pv.color;
+      for (const [x, y] of pv.cells) ctx.fillRect(x * CELL, y * CELL, CELL, CELL);
+      for (const [x, y] of pv.anchors || []) {
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(x * CELL + 5, y * CELL + 5, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (pv.label) {
+        const [lx, ly] = pv.cells[pv.cells.length - 1];
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+        ctx.strokeText(pv.label, lx * CELL + 14, ly * CELL);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(pv.label, lx * CELL + 14, ly * CELL);
+        ctx.lineWidth = 1;
+        ctx.textAlign = 'center';
+      }
     }
+
+    // ефекти води та наказів
+    if (sim && sim.fx.length) {
+      for (const f of sim.fx) this.fx.push({ ...f, life: f.kind === 'spray' ? 0.35 : f.kind === 'order' ? 0.6 : 1.2 });
+      sim.fx.length = 0;
+    }
+    for (const f of this.fx) {
+      f.life -= dt;
+      if (f.kind === 'spray') {
+        ctx.strokeStyle = f.color;
+        ctx.globalAlpha = Math.max(0, f.life / 0.35);
+        ctx.lineWidth = 2;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(f.x0 * CELL + 5, f.y0 * CELL + 5);
+        const mx = (f.x0 + f.x1) / 2 * CELL + 5;
+        const my = (f.y0 + f.y1) / 2 * CELL - 4;
+        ctx.quadraticCurveTo(mx, my, f.x1 * CELL + 5, f.y1 * CELL + 5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 1;
+      } else if (f.kind === 'splash') {
+        const k = 1 - f.life / 1.2;
+        ctx.fillStyle = `rgba(79,195,247,${0.45 * (1 - k)})`;
+        ctx.strokeStyle = `rgba(200,240,255,${1 - k})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(f.x * CELL + 5, f.y * CELL + 5, (f.r + 0.5) * CELL * (0.6 + 0.4 * k), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      } else if (f.kind === 'order') {
+        const k = 1 - f.life / 0.6;
+        ctx.strokeStyle = `rgba(129,199,132,${1 - k})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(f.x * CELL + 5, f.y * CELL + 5, 4 + 8 * k, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
+    }
+    this.fx = this.fx.filter((f) => f.life > 0);
 
     // підрозділи
     for (const un of view.units || []) {
@@ -316,12 +421,25 @@ export class Renderer {
         ctx.stroke();
       }
       if (view.selected === un) {
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
+        const pulse = 12 + Math.sin(this.time * 6) * 1.5;
+        ctx.fillStyle = 'rgba(255,235,59,0.25)';
         ctx.beginPath();
-        ctx.arc(ux, uy, 11, 0, Math.PI * 2);
+        ctx.arc(ux, uy, pulse + 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffeb3b';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(ux, uy, pulse, 0, Math.PI * 2);
         ctx.stroke();
         ctx.lineWidth = 1;
+        // радіус гасіння
+        const er = un.type === 'heli' ? un.stat.dropR : un.stat.extR;
+        ctx.strokeStyle = 'rgba(129,212,250,0.6)';
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.arc(ux, uy, (er + 0.5) * CELL, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.beginPath();
@@ -338,11 +456,15 @@ export class Renderer {
         ctx.fillStyle = '#000';
         ctx.fillRect(ux - 8, uy + 10, 16, 3);
         ctx.fillStyle = '#4fc3f7';
-        ctx.fillRect(ux - 8, uy + 10, 16 * (un.tank / def.tank), 3);
+        ctx.fillRect(ux - 8, uy + 10, 16 * (un.tank / un.stat.tank), 3);
       }
       if (un.type === 'heli' && (un.mode === 'reload' || un.mode === 'return')) {
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fillRect(ux - 8, uy + 10, 16, 3);
+        if (un.mode === 'reload') {
+          ctx.fillStyle = '#4fc3f7';
+          ctx.fillRect(ux - 8, uy + 10, 16 * (1 - un.timer / un.stat.reload), 3);
+        }
       }
     }
 
@@ -357,6 +479,68 @@ export class Renderer {
       const a = ((sim.tick - (sim.duration - 60)) / 60) * 0.35;
       ctx.fillStyle = `rgba(20,20,60,${a})`;
       ctx.fillRect(0, 0, W * CELL, H * CELL);
+    }
+  }
+}
+
+// Іконки будівель (процедурно, без картинок)
+function drawBuilding(ctx, kind, cx, cy, b, time) {
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(cx + 1, cy + 8, 9, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (kind === 'tower') {
+    ctx.strokeStyle = '#4e342e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy + 8); ctx.lineTo(cx - 2, cy - 8);
+    ctx.moveTo(cx + 6, cy + 8); ctx.lineTo(cx + 2, cy - 8);
+    ctx.moveTo(cx - 5, cy + 3); ctx.lineTo(cx + 5, cy + 3);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#6d4c41';
+    ctx.fillRect(cx - 6, cy - 13, 12, 6);
+    ctx.fillStyle = '#ffeb3b';
+    ctx.fillRect(cx - 4, cy - 12, 8, 3);
+    ctx.fillStyle = '#3e2723';
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, cy - 13); ctx.lineTo(cx, cy - 18); ctx.lineTo(cx + 8, cy - 13);
+    ctx.fill();
+  } else if (kind === 'water') {
+    ctx.strokeStyle = '#90a4ae';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 5, cy + 8); ctx.lineTo(cx - 4, cy - 2);
+    ctx.moveTo(cx + 5, cy + 8); ctx.lineTo(cx + 4, cy - 2);
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.fillStyle = b.charge ? '#29b6f6' : '#546e7a';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 7, 8, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e1f5fe';
+    ctx.stroke();
+    if (b.charge) {
+      ctx.fillStyle = `rgba(255,255,255,${0.5 + 0.3 * Math.sin(time * 4)})`;
+      ctx.fillRect(cx - 3, cy - 9, 2, 4);
+    }
+  } else if (kind === 'solar') {
+    ctx.fillStyle = '#263238';
+    ctx.fillRect(cx - 9, cy - 6, 18, 12);
+    ctx.fillStyle = b.damaged ? '#5d4037' : '#1e88e5';
+    for (let r = 0; r < 2; r++) for (let q = 0; q < 3; q++) ctx.fillRect(cx - 8 + q * 6, cy - 5 + r * 6, 5, 5);
+    if (b.damaged) {
+      ctx.strokeStyle = '#ff7043';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy - 5); ctx.lineTo(cx + 8, cy + 5);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    } else {
+      ctx.fillStyle = '#ffd54f';
+      ctx.beginPath();
+      ctx.arc(cx + 8, cy - 8, 3, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 }

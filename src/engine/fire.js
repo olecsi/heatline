@@ -99,6 +99,8 @@ export function stepFire(g, env, rng, stats) {
   for (const i of burning) {
     const x = i % W;
     const y = (i / W) | 0;
+    // fireMul: множник для окремої пожежі (напр., рання реакція завдяки вежі огляду)
+    const mul = env.fireMul ? env.fireMul(g.fireId[i]) : 1;
     for (const [dx, dy] of N8) {
       const nx = x + dx;
       const ny = y + dy;
@@ -116,7 +118,7 @@ export function stepFire(g, env, rng, stats) {
         continue;
       }
       const { p, factor } = spreadChance(g, i, j, dx, dy, env);
-      if (p > 0 && rng() < p) {
+      if (p > 0 && rng() < p * mul) {
         newly.push(j);
         newlyId.push(g.fireId[i]);
         if (stats) stats.spreadBy[factor]++;
@@ -159,7 +161,8 @@ export function stepFire(g, env, rng, stats) {
 }
 
 // Гасіння: клітинки, що горять у радіусі r, гаснуть з імовірністю p (ліс гасне важче)
-export function extinguishArea(g, cx, cy, r, p, rng, stats, wetAdd = 0.35) {
+// out (необов'язково) — сюди складаємо клітинки, на які лили воду (для анімації струменя)
+export function extinguishArea(g, cx, cy, r, p, rng, stats, wetAdd = 0.35, out = null) {
   let count = 0;
   for (let y = cy - r; y <= cy + r; y++) {
     for (let x = cx - r; x <= cx + r; x++) {
@@ -167,6 +170,7 @@ export function extinguishArea(g, cx, cy, r, p, rng, stats, wetAdd = 0.35) {
       if ((x - cx) ** 2 + (y - cy) ** 2 > r * r + 0.5) continue;
       const i = y * W + x;
       if (g.state[i] === S.BURNING) {
+        if (out) out.push(i);
         const t = g.terrain[i];
         const hard = t === T.PINE || t === T.DECID || t === T.HOUSE ? 0.5 : 1;
         if (rng() < p * hard) {
@@ -176,6 +180,27 @@ export function extinguishArea(g, cx, cy, r, p, rng, stats, wetAdd = 0.35) {
         }
       } else if (g.state[i] === S.UNBURNED && wetAdd > 0) {
         g.wet[i] = Math.min(0.9, g.wet[i] + wetAdd * 0.1);
+      }
+    }
+  }
+  if (stats) stats.extinguished += count;
+  return count;
+}
+
+// Водонапірна башта: залп водою гасить УСЕ в радіусі й сильно зволожує ґрунт довкола
+export function waterBlast(g, cx, cy, r, stats) {
+  let count = 0;
+  for (let y = cy - r; y <= cy + r; y++) {
+    for (let x = cx - r; x <= cx + r; x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      if ((x - cx) ** 2 + (y - cy) ** 2 > r * r + 0.5) continue;
+      const i = y * W + x;
+      if (g.state[i] === S.BURNING) {
+        g.state[i] = S.BURNT;
+        g.burnLeft[i] = 0;
+        count++;
+      } else if (g.state[i] === S.UNBURNED) {
+        g.wet[i] = Math.min(0.9, g.wet[i] + 0.5);
       }
     }
   }
