@@ -354,7 +354,7 @@ export class Game {
         <button class="btn" data-act="card" data-id="nesterov">📖 Що таке індекс Нестерова</button>
         <button class="btn primary" data-act="toPrep">До підготовки ▸</button>
       </div>`;
-    if (this.skipStory) this.enterPrep();
+    if (this.skipStory && !this.params.has('forecast')) this.enterPrep();
   }
 
   enterPrep() {
