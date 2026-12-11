@@ -59,7 +59,7 @@ export class Game {
     this.rng = makeRng(1);
     this.lastSide = 0;
     this.params = new URLSearchParams(location.search);
-    this.fast = this.params.has('fast');
+    this.fast = this.params.has('fast') || this.params.has('final');
     this.skipStory = this.fast || this.params.has('auto') || this.params.has('prep');
     this.sandbox = new Sandbox(this);
     this.bindInput();
@@ -730,6 +730,8 @@ export class Game {
   async epilogue() {
     const c = this.campaign;
     this.phase = 'EPILOGUE';
+    // ?final=1: п'ять днів уже прогнано без гравця, далі — звичайний фінал із вибором
+    if (this.params.has('final')) { this.fast = false; this.skipStory = false; this.ui.toasts.innerHTML = ''; }
     await this.runDialogue(STORY.epilogue);
     const g = this.map.grid;
     const rng = makeRng(2032);
