@@ -60,7 +60,9 @@ export class Game {
     this.lastSide = 0;
     this.params = new URLSearchParams(location.search);
     this.fast = this.params.has('fast') || this.params.has('final');
-    this.skipStory = this.fast || this.params.has('auto') || this.params.has('prep');
+    // ?demo=1 — режим показу: без діалогів, більше грошей, кнопка «До результатів»
+    this.demo = this.params.has('demo');
+    this.skipStory = this.fast || this.demo || this.params.has('auto') || this.params.has('prep');
     this.sandbox = new Sandbox(this);
     this.bindInput();
     this.last = performance.now();
@@ -120,6 +122,18 @@ export class Game {
         }
       }
     }
+  }
+
+  // режим показу: миттєво дораховує решту дня тією самою симуляцією
+  skipDay() {
+    if (!this.demo || this.phase !== 'FIRE' || !this.sim) return;
+    this.paused = false;
+    while (!this.sim.done) {
+      simTick(this.sim, this.rng);
+      this.checkBuildings();
+    }
+    this.sim.events.length = 0;
+    this.endDay();
   }
 
   drainEvents() {
@@ -229,7 +243,7 @@ export class Game {
     this.map = generateMap(2027);
     this.campaign = {
       day: 0,
-      budget: 60,
+      budget: this.demo ? 500 : 60,
       trust: 60,
       flags: new Set(),
       warned: false,
@@ -354,7 +368,7 @@ export class Game {
         <button class="btn" data-act="card" data-id="nesterov">📖 Що таке індекс Нестерова</button>
         <button class="btn primary" data-act="toPrep">До підготовки ▸</button>
       </div>`;
-    if (this.skipStory && !this.params.has('forecast')) this.enterPrep();
+    if (this.skipStory && !this.demo && !this.params.has('forecast')) this.enterPrep();
   }
 
   enterPrep() {
@@ -585,6 +599,7 @@ export class Game {
   renderFireSide() {
     this.side.innerHTML = `<h2>Пожежна варта</h2>
       <div class="row" id="speedrow"></div>
+      ${this.demo ? '<button class="btn primary" data-act="skipDay" style="width:100%;margin:8px 0">⏩ До результатів</button>' : ''}
       <div class="card small controls">
         <b>ЛКМ</b> по підрозділу — вибрати · <b>ПКМ</b> — їхати / скинути воду<br>
         <b>Затисни ЛКМ</b> з бригадою — мінсмуга, <b>Shift</b> — кут · клік у порожнє — зняти вибір
@@ -731,7 +746,7 @@ export class Game {
     const c = this.campaign;
     this.phase = 'EPILOGUE';
     // ?final=1: п'ять днів уже прогнано без гравця, далі — звичайний фінал із вибором
-    if (this.params.has('final')) { this.fast = false; this.skipStory = false; this.ui.toasts.innerHTML = ''; }
+    if (this.params.has('final') || this.demo) { this.fast = false; this.skipStory = false; this.ui.toasts.innerHTML = ''; }
     await this.runDialogue(STORY.epilogue);
     const g = this.map.grid;
     const rng = makeRng(2032);
@@ -1171,6 +1186,7 @@ export class Game {
         else if (r.reason === 'blocked') this.ui.toast(`${s.name}: усі дороги перекрито вогнем!`, 'fire');
         break;
       }
+      case 'skipDay': this.skipDay(); return;
       case 'endEarly':
         if (this.sim) this.sim.done = true;
         break;
